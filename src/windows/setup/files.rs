@@ -68,19 +68,25 @@ pub(super) fn allowed_neighbor(
 /// Never put an executable next to unknown DLLs or existing user files.
 /// A separately supplied encoder remains owned by the user. Verify the
 /// exact adjacent file, not just the presence of a valid WinGet install.
-pub(super) fn check_contents(directory: &Path) -> SetupResult<[bool; 3]> {
-    let mut present = [false; 3];
+pub(super) fn check_contents(directory: &Path) -> SetupResult<assets::Assets> {
+    let mut present = [None; 3];
+    let mut saw_program = false;
     if directory_exists(directory)? {
         let files = fs::read_dir(directory).map_err(|e| error(directory, e))?;
         for item in files {
             let item = item.map_err(|e| error(directory, e))?;
             let name = item.file_name();
             let index = assets::index(&name);
-            if !allowed_neighbor(&name, || match index {
+            // Observe the exact verified digest, including at the final
+            // pre-launch check. The name alone never establishes ownership.
+            let hash = match index {
                 Some(0) => crate::video::verified_ffmpeg(&item.path()),
-                Some(i) => digest(&item.path()).ok().flatten() == Some(bundle::ASSETS[i].2),
-                None => false,
-            }) {
+                Some(_) => digest(&item.path())?,
+                None => None,
+            };
+            if !allowed_neighbor(&name, || hash.is_some())
+                || index.map_or(saw_program, |i| present[i].is_some())
+            {
                 return Err(trf!(
                     "Не удалось подтвердить принадлежность файла «{}». \
                      Установка отменена. Существующие файлы сохранены.",
@@ -89,11 +95,13 @@ pub(super) fn check_contents(directory: &Path) -> SetupResult<[bool; 3]> {
                 ));
             }
             if let Some(i) = index {
-                present[i] = true;
+                present[i] = hash;
+            } else {
+                saw_program = true;
             }
         }
     }
-    Ok(present)
+    assets::Assets::from_hashes(present)
 }
 
 /// Only remove directories we just created, and only if still empty.
@@ -281,6 +289,15 @@ impl Replacement {
         native::move_new(&program.stage.join(source), &self.incoming)?;
         self.wrote_incoming = true;
         program.unpacked[index] = false;
+        // A partial Gyan repair can replace a verified existing file.
+        // Check the staged replacement before moving the old file aside.
+        if self.original.is_some() && digest(&self.incoming)? != Some(hash) {
+            return Err(tr!(
+                "Файл FFmpeg изменился во время установки.",
+                "An FFmpeg file changed during setup."
+            )
+            .into());
+        }
         self.publish(Some(hash))
     }
 
@@ -338,20 +355,20 @@ impl Replacement {
         Ok(Some(file))
     }
 
-    /// A portable upgrade can reuse a previously installed bundled asset.
-    /// The original stays reversible until every registry change commits.
-    pub fn transfer_asset(&mut self, to: &Path, present: [bool; 3]) -> SetupResult<Option<usize>> {
-        let Some(index) = self.target.file_name().and_then(assets::index) else {
-            return Ok(None);
+    pub fn staged_asset(&self) -> Option<(usize, Hash)> {
+        Some((assets::index(self.target.file_name()?)?, self.original?))
+    }
+
+    /// Only transfer the exact asset admitted by the package plan. The
+    /// original remains reversible until every registry change commits.
+    pub fn transfer_asset(&mut self, to: &Path, plan: assets::Assets) -> SetupResult<()> {
+        let Some((index, hash)) = self.staged_asset() else {
+            return Err(tr!("Неизвестный файл FFmpeg.", "Unknown FFmpeg file.").into());
         };
-        if present[index] {
-            return Ok(None);
-        }
-        let expected = Some(bundle::ASSETS[index].2);
         if !self.moved
             || self.forwarded.is_some()
-            || self.original != expected
-            || digest(&self.backup)? != expected
+            || plan.hash(index) != Some(hash)
+            || digest(&self.backup)? != Some(hash)
         {
             return Err(tr!(
                 "Проверка файла FFmpeg предыдущей версии не пройдена.",
@@ -362,7 +379,7 @@ impl Replacement {
         let target = to.join(assets::NAMES[index]);
         native::move_new(&self.backup, &target)?;
         self.forwarded = Some(target);
-        Ok(Some(index))
+        Ok(())
     }
 
     /// Once the registry and both file changes are durable, only a previous
@@ -405,5 +422,53 @@ impl Drop for Replacement {
             }
         }
         let _ = fs::remove_dir(&self.stage);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn interrupted_asset_repair_restores_previous_text_and_leaves_no_staging_files() {
+        let parent = std::env::temp_dir();
+        assert!(directory_exists(&parent).unwrap());
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let folder = parent.join(format!("snimzo-repair-{}-{stamp}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let target = folder.join(assets::NAMES[2]);
+        fs::write(&target, b"previous documentation").unwrap();
+        let old = digest(&target).unwrap().unwrap();
+        for changed in [false, true] {
+            {
+                let mut file = Replacement::new(&target, &folder, Some(old)).unwrap();
+                fs::write(&file.incoming, b"replacement documentation").unwrap();
+                file.wrote_incoming = true;
+                let hash = digest(&file.incoming).unwrap().unwrap();
+                file.publish(Some(hash)).unwrap();
+                assert_eq!(fs::read(&file.backup).unwrap(), b"previous documentation");
+                if changed {
+                    // A third party replaced the published file. Rollback must
+                    // not delete unverified bytes in order to restore a backup.
+                    fs::write(&target, b"user documentation").unwrap();
+                    let backup = file.backup.clone();
+                    let stage = file.stage.clone();
+                    drop(file);
+                    assert_eq!(fs::read(&target).unwrap(), b"user documentation");
+                    assert_eq!(fs::read(&backup).unwrap(), b"previous documentation");
+                    fs::remove_file(&target).unwrap();
+                    fs::rename(&backup, &target).unwrap();
+                    fs::remove_dir(stage).unwrap();
+                }
+            }
+            assert_eq!(fs::read(&target).unwrap(), b"previous documentation");
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        }
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(folder).unwrap();
     }
 }

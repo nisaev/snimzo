@@ -56,6 +56,11 @@ done < "$manifest"
 [[ -n $version ]] || fail 'Expected a numeric [package] version in unix/Cargo.toml.'
 arch=$(dpkg --print-architecture)
 [[ $arch =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail 'Cannot determine Debian architecture.'
+# A new checkout changes mtime even if the package version did not change.
+# Prefer the manifest commit time, or an explicit epoch for source exports.
+if [[ -z ${SOURCE_DATE_EPOCH:-} && -e .git ]] && command -v git >/dev/null; then
+    SOURCE_DATE_EPOCH=$(git log -1 --format=%ct -- "$manifest" 2>/dev/null || true)
+fi
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(stat -c %Y -- "$manifest")}"
 export SOURCE_DATE_EPOCH
 [[ $SOURCE_DATE_EPOCH =~ ^[0-9]+$ ]] || fail 'SOURCE_DATE_EPOCH must be an integer.'

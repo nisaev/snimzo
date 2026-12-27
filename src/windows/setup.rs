@@ -123,6 +123,20 @@ fn action(executable: &OsStr, args: &[OsString]) -> SetupResult<Option<Action>> 
     }
 }
 
+// A browser or deployment tool may rename the single-file installer.
+// Only the confirmed CLI switch can bypass the installation prompt.
+fn launch_action(
+    name: &OsStr,
+    args: &[OsString],
+    has_bundle: impl FnOnce() -> bool,
+) -> SetupResult<Option<Action>> {
+    let request = action(name, args)?;
+    if request.is_none() && args.is_empty() && has_bundle() {
+        return Ok(Some(Action::Install));
+    }
+    Ok(request)
+}
+
 /// Called once at startup, before initializing the tray or GPUI.
 pub fn handle() -> bool {
     if cfg!(test) {
@@ -146,7 +160,8 @@ pub fn handle() -> bool {
             "Не определено имя программы.",
             "Could not determine the executable name."
         ))?;
-        let Some(command) = action(name, &args)? else {
+        let Some(command) = launch_action(name, &args, || bundle::present(&exe).unwrap_or(false))?
+        else {
             return Ok(false);
         };
         let actual = exe.canonicalize().map_err(|e| {
@@ -224,11 +239,11 @@ fn prompt(paths: &Paths, command: Action, bundled: bool) -> String {
     } else {
         let version = env!("CARGO_PKG_VERSION");
         let encoder = if bundled {
-            tr!("• Установить FFmpeg 9.1 Full (GPL v3) для записи видео вместе с лицензией и документацией.\n",
-                "• Install FFmpeg 9.1 Full (GPL v3) for video recording, including its license and documentation.\n")
+            tr!("• Установить FFmpeg 9.1 (GPLv3) для записи видео вместе с лицензией и документацией. Проверенный комплект Gyan 9.1 Full в папке Snimzo сохранится.\n",
+                "• Install FFmpeg 9.1 (GPLv3) for video recording with its license and documentation. A verified Gyan 9.1 Full package in the Snimzo folder will be kept.\n")
         } else {
-            tr!("FFmpeg не входит в эту версию. Для записи видео потребуется проверенная копия FFmpeg 9.1 Full.\n",
-                "This build does not include FFmpeg. Recording requires a verified copy of FFmpeg 9.1 Full.\n")
+            tr!("FFmpeg не входит в эту версию. Для записи видео потребуется проверенная копия FFmpeg 9.1.\n",
+                "This build does not include FFmpeg. Recording requires a verified copy of FFmpeg 9.1.\n")
         };
         trf!(
             "Установить Snimzo {version} для текущего пользователя?\n\n\
@@ -504,7 +519,7 @@ fn install(
     let mut assets = prior
         .map(|info| info.assets)
         .unwrap_or_default()
-        .updated(present, bundled);
+        .updated(present, bundled)?;
     let old_program = files::digest(&paths.exe)?;
     let old_shortcut = files::digest(&paths.shortcut)?;
     files::check_owner(&paths.exe, old_program, prior.map(|s| s.program))?;

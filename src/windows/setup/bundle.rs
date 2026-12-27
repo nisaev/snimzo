@@ -10,42 +10,18 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 type Hash = [u8; 32];
-pub(super) const ASSETS: [(&str, u64, Hash); 3] = [
-    // Same Gyan 9.1 Full build as video/encoder/program.rs.
-    (
-        "ffmpeg.exe",
-        231_078_400,
-        [
-            0x3a, 0xb4, 0xa9, 0xc4, 0x04, 0x50, 0x4e, 0xbf, 0xf6, 0x66, 0x2d, 0x6a, 0x48, 0x66,
-            0x1d, 0xb9, 0x52, 0xf8, 0x8e, 0xe7, 0xfb, 0x7d, 0x59, 0x49, 0xa7, 0x11, 0xca, 0xd7,
-            0xa7, 0x63, 0xb2, 0xcf,
-        ],
-    ),
-    (
-        "LICENSE",
-        35_147,
-        [
-            0x8c, 0xeb, 0x4b, 0x9e, 0xe5, 0xad, 0xed, 0xde, 0x47, 0xb3, 0x1e, 0x97, 0x5c, 0x1d,
-            0x90, 0xc7, 0x3a, 0xd2, 0x7b, 0x6b, 0x16, 0x5a, 0x1d, 0xcd, 0x80, 0xc7, 0xc5, 0x45,
-            0xeb, 0x65, 0xb9, 0x03,
-        ],
-    ),
-    (
-        "README.txt",
-        48_006,
-        [
-            0x25, 0xb7, 0x5c, 0x3a, 0xb7, 0x6c, 0x07, 0xdd, 0xab, 0xc1, 0xd2, 0x31, 0x25, 0x43,
-            0xb1, 0xd1, 0x79, 0x5b, 0x1f, 0x74, 0x5b, 0x34, 0x9d, 0xb4, 0xc1, 0x8e, 0x58, 0xa7,
-            0x7e, 0x44, 0x8e, 0xc8,
-        ],
-    ),
-];
+// Also included by tools/pack.rs when compiled as a standalone crate.
+#[path = "../../ffmpeg_assets.rs"]
+mod ffmpeg_assets;
+pub(super) use ffmpeg_assets::{ASSETS, GYAN_ASSETS, PINNED};
 
-pub(super) const MAGIC: &[u8; 16] = b"SNIMZO\0GYAN91\0V1";
+pub(super) const MAGIC: &[u8; 16] = b"SNIMZO\0MINI91\0V2";
 pub(super) const LZMS_RAW: u32 = 5 | (1 << 29);
 pub(super) const BLOCK: usize = 4 * 1024 * 1024;
 pub(super) const EXTRA: usize = 64 * 1024;
-pub(super) const BLOCKS: usize = (ASSETS[0].1 as usize).div_ceil(BLOCK) + 2;
+pub(super) const BLOCKS: usize = (ASSETS[0].1 as usize).div_ceil(BLOCK)
+    + (ASSETS[1].1 as usize).div_ceil(BLOCK)
+    + (ASSETS[2].1 as usize).div_ceil(BLOCK);
 const MAX_EXE: u64 = 128 * 1024 * 1024;
 const REPARSE: u32 = 0x400;
 
@@ -274,6 +250,9 @@ pub(super) fn extract(
     let Some(manifest) = Manifest::read(input)? else {
         return Ok(false);
     };
+    if !PINNED {
+        return Err(invalid());
+    }
     let body = input.stream_position()?;
     input.rewind()?;
     let mut handle = 0;
@@ -325,7 +304,11 @@ pub(super) fn extract(
 pub(super) fn present(source: &Path) -> Result<bool, String> {
     locked(source)
         .and_then(|mut file| Manifest::read(&mut file))
-        .map(|manifest| manifest.is_some())
+        .and_then(|manifest| match manifest {
+            None => Ok(false),
+            Some(_) if PINNED => Ok(true),
+            Some(_) => Err(invalid()),
+        })
         .map_err(|e| {
             trf!(
                 "Не удалось проверить установщик. {e}",
@@ -449,10 +432,31 @@ mod tests {
 
     #[test]
     fn setup_payload_is_tagged_for_this_product_only() {
-        assert_eq!(MAGIC, b"SNIMZO\0GYAN91\0V1");
+        assert_eq!(MAGIC, b"SNIMZO\0MINI91\0V2");
         let mut bytes = with_manifest(image());
+        bytes[1024..1040].copy_from_slice(b"SNIMZO\0GYAN91\0V1");
+        assert!(parse(&bytes).is_err());
         bytes[1024..1030].copy_from_slice(b"LEGACY");
         assert!(parse(&bytes).is_err());
+    }
+
+    #[test]
+    fn only_a_fully_pinned_minimal_package_is_installable() {
+        assert_eq!(
+            ASSETS.map(|file| file.0),
+            ["ffmpeg.exe", "LICENSE", "README.txt"]
+        );
+        assert_eq!(ASSETS.map(|file| file.0), GYAN_ASSETS.map(|file| file.0));
+        assert_eq!(PINNED, ASSETS.iter().all(|asset| asset.2 != [0; 32]));
+        assert!(GYAN_ASSETS.iter().all(|asset| asset.2 != [0; 32]));
+        assert_ne!(ASSETS[0].2, GYAN_ASSETS[0].2);
+        assert_eq!(
+            BLOCKS,
+            ASSETS
+                .iter()
+                .map(|asset| (asset.1 as usize).div_ceil(BLOCK))
+                .sum::<usize>()
+        );
     }
 
     #[test]
@@ -480,7 +484,11 @@ mod tests {
         assert!(!present(&source).unwrap());
         assert!(!unpack(&source, &dir).unwrap());
         fs::write(&source, with_manifest(image())).unwrap();
-        assert!(present(&source).unwrap());
+        if PINNED {
+            assert!(present(&source).unwrap());
+        } else {
+            assert!(present(&source).is_err());
+        }
         assert!(unpack(&source, &dir).is_err());
         assert!(!destination.exists());
         fs::write(&destination, b"existing").unwrap();

@@ -21,6 +21,13 @@ fn previous(original: Original) -> Registration {
     }
 }
 
+fn package_files(manifest: &[(&str, u64, Hash); 3], slots: u8) -> Assets {
+    Assets::from_hashes(std::array::from_fn(|i| {
+        (slots & (1 << i) != 0).then_some(manifest[i].2)
+    }))
+    .unwrap()
+}
+
 #[test]
 fn video_profile_roundtrips_and_reset_is_idempotent() {
     TEST_VIDEO_PROFILE.set(None);
@@ -78,6 +85,20 @@ fn ordinary_invocations_do_not_install() {
         Some(Action::Uninstall)
     );
     assert!(action(setup, &["--invalid".into()]).is_err());
+}
+
+#[test]
+fn renamed_bundle_confirms_installation_and_normal_app_does_not() {
+    let name = OsStr::new("renamed.exe");
+    assert_eq!(
+        launch_action(name, &[], || true).unwrap(),
+        Some(Action::Install)
+    );
+    assert_eq!(launch_action(name, &[], || false).unwrap(), None);
+    for arg in ["--session", "--after-install", "--version", "--unexpected"] {
+        let skipped = || panic!("ordinary flags must not open the executable");
+        assert_eq!(launch_action(name, &[arg.into()], skipped).unwrap(), None);
+    }
 }
 
 #[test]
@@ -365,19 +386,27 @@ fn legacy_removal_uses_only_registered_values_and_an_exact_run_command() {
         let old = migration::Legacy::paths(&current, &link).unwrap();
         let mut info = previous(Original::Dword(1));
         info.owns_folder = true;
-        info.assets = Assets::default().updated([false; 3], true);
+        info.assets = package_files(&bundle::GYAN_ASSETS, 7);
         let mut fields: BTreeMap<_, _> = metadata(&old, &info, 17).unwrap().into_iter().collect();
         fields.insert(OWNER, Value::string(migration::SCHEMA));
         fields.insert("DisplayVersion", Value::string(version));
         fields.insert("DisplayName", Value::string("Снимок"));
         fields.insert("Foreign", Value::dword(1));
         if version == "0.2.0" {
+            assert!(Record::decode(&old, migration::APP, fields.clone()).is_err());
             fields.remove(ASSET_HASHES);
+        } else if bundle::PINNED {
+            let mut forged = fields.clone();
+            forged.insert(ASSET_HASHES, package_files(&bundle::ASSETS, 7).encode());
+            assert!(Record::decode(&old, migration::APP, forged).is_err());
         }
         let record = Record::decode(&old, migration::APP, fields.clone()).unwrap();
         assert_eq!(record.info.original, Original::Dword(1));
         assert!(record.info.owns_folder);
         assert_eq!(record.info.assets == Assets::default(), version == "0.2.0");
+        if version == "0.3.0" {
+            assert_eq!(record.info.assets, info.assets);
+        }
         for (command, remove) in [
             (None, false),
             (Some(Value::string("other.exe")), false),
@@ -475,7 +504,8 @@ fn consent_in_both_languages_identifies_the_actual_payload() {
         i18n::set(language);
         let full = prompt(&paths, Action::Install, true);
         assert!(full.contains(install));
-        assert!(full.contains("FFmpeg 9.1 Full (GPL v3)"));
+        assert!(full.contains("FFmpeg 9.1 (GPLv3)"));
+        assert!(full.contains("Gyan 9.1 Full"));
         assert!(full.contains("Print Screen"));
         assert!(full.contains("MIT"));
         assert!(full.contains("© 2026 DD"));
@@ -483,7 +513,7 @@ fn consent_in_both_languages_identifies_the_actual_payload() {
         let small = prompt(&paths, Action::Install, false);
         assert!(small.contains(portable));
         assert!(small.contains("MIT"));
-        assert!(!small.contains("GPL v3"));
+        assert!(!small.contains("GPLv3"));
         assert!(prompt(&paths, Action::Uninstall, false).contains(removal));
     }
     i18n::set(Language::Russian);
@@ -493,37 +523,40 @@ fn consent_in_both_languages_identifies_the_actual_payload() {
 fn migration_from_v02_never_claims_a_verified_user_encoder() {
     let old = Assets::decode(None).unwrap();
     assert_eq!(old, Assets::default());
-    let updated = old.updated([true, false, false], true);
-    let stored = updated.encode().as_binary::<96>().unwrap();
-    assert_eq!(stored[..32], [0; 32]);
-    assert_eq!(stored[32..64], bundle::ASSETS[1].2);
-    assert_eq!(stored[64..], bundle::ASSETS[2].2);
-    let owned_docs = bundle::ASSETS[1].1 + bundle::ASSETS[2].1;
-    assert_eq!(updated.size_kib(), owned_docs.div_ceil(1024) as u32);
-    assert_eq!(updated.updated([true; 3], true), updated);
-    assert_eq!(updated.updated([true; 3], false), updated);
+    let user = package_files(&bundle::GYAN_ASSETS, 1);
+    for bundled in [true, false] {
+        let updated = old.updated(user, bundled).unwrap();
+        assert_eq!(updated, Assets::default());
+        assert_eq!(updated.expected(user), user);
+        assert_eq!(updated.size_kib(), 0);
+    }
 }
 
 #[test]
 fn every_payload_file_has_independent_ownership_and_a_pinned_hash() {
-    for before in 0..8 {
-        let existing = std::array::from_fn(|i| (before & (1 << i)) != 0);
-        let initial = Assets::default().updated(existing, true);
-        let persisted = Assets::decode(Some(&initial.encode())).unwrap();
-        assert_eq!(persisted, initial);
-        for after in 0..8 {
-            let now = std::array::from_fn(|i| (after & (1 << i)) != 0);
-            for bundle in [false, true] {
-                let final_state = persisted.updated(now, bundle);
-                let bytes = final_state.encode().as_binary::<96>().unwrap();
-                for (i, slot) in bytes.chunks_exact(32).enumerate() {
-                    if (now[i] && !existing[i]) || (!now[i] && bundle) {
-                        assert_eq!(slot, bundle::ASSETS[i].2);
-                    } else {
-                        assert_eq!(slot, [0; 32]);
-                    }
+    for manifest in [&bundle::GYAN_ASSETS, &bundle::ASSETS] {
+        if manifest == &bundle::ASSETS && !bundle::PINNED {
+            assert!(Assets::from_hashes(manifest.map(|file| Some(file.2))).is_err());
+            continue;
+        }
+        for slots in 0..8 {
+            let owned = package_files(manifest, slots);
+            let stored = owned.encode();
+            assert_eq!(Assets::decode(Some(&stored)).unwrap(), owned);
+            let bytes = stored.as_binary::<96>().unwrap();
+            let mut size = 0u64;
+            for (i, entry) in bytes.chunks_exact(32).enumerate() {
+                if slots & (1 << i) == 0 {
+                    assert_eq!(entry, [0; 32]);
+                } else {
+                    assert_eq!(entry, manifest[i].2);
+                    size += manifest[i].1;
                 }
             }
+            assert_eq!(owned.size_kib(), size.div_ceil(1024) as u32);
+            let full = package_files(manifest, 7);
+            assert_eq!(owned.updated(full, true).unwrap(), owned);
+            assert_eq!(owned.updated(full, false).unwrap(), owned);
         }
     }
     for invalid in [
@@ -532,6 +565,60 @@ fn every_payload_file_has_independent_ownership_and_a_pinned_hash() {
         Value::dword(1),
     ] {
         assert!(Assets::decode(Some(&invalid)).is_err());
+    }
+}
+
+#[test]
+fn unknown_mixed_or_reordered_signatures_never_grant_ownership() {
+    let mut reversed = package_files(&bundle::GYAN_ASSETS, 7)
+        .encode()
+        .as_binary::<96>()
+        .unwrap();
+    reversed[32..].rotate_left(32);
+    assert!(Assets::decode(Some(&Value::binary(&reversed))).is_err());
+    assert!(Assets::from_hashes([Some([0; 32]), None, None]).is_err());
+    let mut mixed = bundle::GYAN_ASSETS.map(|file| Some(file.2));
+    mixed[0] = Some(bundle::ASSETS[0].2);
+    assert!(Assets::from_hashes(mixed).is_err());
+    if bundle::PINNED {
+        let mut record = package_files(&bundle::GYAN_ASSETS, 7)
+            .encode()
+            .as_binary::<96>()
+            .unwrap();
+        record[..32].copy_from_slice(&bundle::ASSETS[0].2);
+        assert!(Assets::decode(Some(&Value::binary(&record))).is_err());
+    }
+}
+
+#[test]
+fn uninstall_uses_the_registered_generation_even_if_a_replacement_is_also_supported() {
+    let paths = paths();
+    for (original, other) in [
+        (&bundle::GYAN_ASSETS, &bundle::ASSETS),
+        (&bundle::ASSETS, &bundle::GYAN_ASSETS),
+    ] {
+        if original == &bundle::ASSETS && !bundle::PINNED {
+            continue;
+        }
+        let mut info = previous(Original::Missing);
+        info.assets = package_files(original, 7);
+        let fields = metadata(&paths, &info, 999).unwrap().into_iter().collect();
+        let record = Record::decode(&paths, APP, fields).unwrap();
+        for (i, name) in assets::NAMES.iter().enumerate() {
+            let path = paths.app.join(name);
+            let expected = record.info.assets.hash(i).unwrap();
+            let mut note = String::new();
+            assert_eq!(
+                removable(&path, Some(original[i].2), expected, &mut note),
+                Some(expected)
+            );
+            assert!(note.is_empty());
+            assert_eq!(
+                removable(&path, Some(other[i].2), expected, &mut note),
+                None
+            );
+            assert!(note.contains(*name));
+        }
     }
 }
 

@@ -6,35 +6,34 @@
   Capture a region, mark it up and copy it. Record the same region when a still image falls short.
 </p>
 <p align="center">
-  <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.0/Snimzo-Setup-0.3.0-x64.exe"><b>Download for Windows</b></a> ·
-  <a href="https://github.com/nisaev/snimzo/releases/tag/v0.3.0">All downloads</a> ·
+  <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-Setup-0.3.1-x64.exe"><b>Windows offline setup</b></a> ·
+  <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-universal.zip"><b>Download for Mac</b></a> ·
+  <a href="https://github.com/nisaev/snimzo/releases/tag/v0.3.1">All downloads</a> ·
   <a href="BUILDING.md">Build from source</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
 
 Snimzo is a lightweight screenshot editor and screen recorder by [DD](https://github.com/nisaev). It uses Rust, [GPUI](https://gpui.rs/) and native desktop APIs. The Windows tray process starts the editor or recorder only when needed. Captures stay on your device.
 
-## Get Snimzo 0.3.0
+## Get Snimzo 0.3.1
 
 | Platform | Download | What to expect |
 | --- | --- | --- |
-| Windows 10 and 11 x64 | [Setup](https://github.com/nisaev/snimzo/releases/download/v0.3.0/Snimzo-Setup-0.3.0-x64.exe) | Tray, global shortcuts, screenshots, editing and optional recording |
-| Windows x64 | [Portable app](https://github.com/nisaev/snimzo/releases/download/v0.3.0/snimzo.exe) | Run directly without changing startup or Windows shortcut settings |
-| Debian 13 amd64 | [Debian package](https://github.com/nisaev/snimzo/releases/download/v0.3.0/snimzo_0.3.0_amd64.deb) | Linux preview with launcher, X11 capture, Wayland portal and optional X11 recording |
-| Linux x86-64 | [Portable archive](https://github.com/nisaev/snimzo/releases/download/v0.3.0/snimzo-0.3.0-linux-amd64.tar.gz) | Same preview, requires glibc 2.41 or newer and compatible desktop libraries |
-| macOS | [Build instructions](BUILDING.md#macos) | Source preview for screenshots and annotation. No prebuilt Mac app in this release |
+| Windows 10 and 11 x64 | [Offline setup](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-Setup-0.3.1-x64.exe) | Includes FFmpeg for local recording, the tray app, shortcuts and editor |
+| Windows x64 | [Portable app](https://github.com/nisaev/snimzo/releases/download/v0.3.1/snimzo.exe) | Run directly without changing startup or Windows shortcut settings |
+| Debian 13 amd64 | [Debian package](https://github.com/nisaev/snimzo/releases/download/v0.3.1/snimzo_0.3.1_amd64.deb) | Linux preview with launcher, X11 capture, Wayland portal and optional X11 recording |
+| Linux x86-64 | [Portable archive](https://github.com/nisaev/snimzo/releases/download/v0.3.1/snimzo-0.3.1-linux-amd64.tar.gz) | Same preview, requires glibc 2.41 or newer and compatible desktop libraries |
+| macOS 12+ | [Universal ZIP](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-universal.zip) · [Apple Silicon](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-arm64.zip) · [Intel](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-x86_64.zip) | Preview with main-display screenshots, cropping and annotation. Ad hoc signed, without Apple notarization |
 
-[SHA-256 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.0/SHA256SUMS.txt) are available for the release downloads. The Windows binaries are unsigned.
+[SHA-256 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.1/SHA256SUMS.txt) are available for the release downloads. The Windows binaries are unsigned.
 
 ### Windows setup
 
-1. Open **Snimzo-Setup-0.3.0-x64.exe** and choose **Install Snimzo with screen recording**. Setup downloads about 75 MB directly from [Gyan’s FFmpeg 9.1 Full release](https://github.com/GyanD/codexffmpeg/releases/tag/9.1). It verifies the archive, executable, license and build description. Windows needs its built-in `tar.exe` with 7z support for this step.
-2. To install on another PC without internet access, select **Keep an offline installer in Downloads**. Alternatively, choose **Save the offline installer only** to create the full package without changing this PC. Copy the resulting `Snimzo-Setup-0.3.0-offline-x64.exe` to the other PC and run it there.
-3. For screenshots alone, choose **Install screenshots only**. This mode works offline.
+For an update, finish any active recording and exit Snimzo from the tray first. Download **[Snimzo-Setup-0.3.1-x64.exe](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-Setup-0.3.1-x64.exe)**, run it and confirm the installation. That single file works on a disconnected PC. It includes a verified FFmpeg 9.1 executable, the component licenses and the build information. No codec pack or extra installer is needed.
 
 Setup installs in `%LOCALAPPDATA%\Programs\Snimzo`, adds a Start menu shortcut, starts Snimzo at sign-in and assigns Print Screen to Snimzo for your account. If another app owns a shortcut, free it there. Snimzo retries automatically. Windows may require signing out and back in. Uninstallation restores the previous Print Screen preference if it is still under Snimzo's control, and keeps your captures.
 
-For portable recording, put the verified `ffmpeg.exe` from the same **9.1 Full** build beside `snimzo.exe`. The app also recognizes the matching per-user WinGet installation. See [the pinned hashes and licenses](THIRD_PARTY_NOTICES.md#ffmpeg).
+For portable recording, put the verified `ffmpeg.exe` from the Snimzo setup beside `snimzo.exe`. The app also accepts the previously supported Gyan 9.1 Full build beside the app or in its known per-user WinGet location. Upgrades keep a complete verified Gyan installation. See [the encoder sources and license information](THIRD_PARTY_NOTICES.md#ffmpeg).
 
 ## Take a screenshot
 
@@ -81,7 +80,7 @@ Snimzo has no account, upload service, telemetry or capture history. It stores p
 The Unix versions use a small launcher. Use `snimzo --region`, `snimzo --full` or `snimzo --settings` directly or assign them to shortcuts in your desktop settings. These previews do not install a resident tray or global screenshot shortcuts.
 
 - **Linux** needs a working Vulkan driver. Wayland capture uses the desktop screenshot portal. X11 supports window suggestions and `snimzo --video` with system FFmpeg. For audio, use PulseAudio or the PulseAudio compatibility service in PipeWire. For image copying, install wl-clipboard on Wayland or GTK 3 or xclip on X11. Quick saves default to `~/Pictures/Snimzo` if Pictures exists.
-- **macOS** captures the main display after you grant Screen Recording permission. Quick saves default to `~/Documents/Snimzo` if Documents exists. macOS and Wayland recording are unavailable in this version.
+- **macOS** users can download the Universal ZIP for either Mac, unzip it and move Snimzo.app to Applications. This preview has an ad hoc signature and has not been notarized by Apple. Review [Apple’s guidance about downloaded applications](https://support.apple.com/en-us/102445) if macOS warns at launch. Allow screen recording in System Settings when you first take a screenshot. Snimzo captures the main display and saves to `~/Documents/Snimzo` if Documents exists. Video is not yet available on macOS or Wayland.
 
 ## Development
 

@@ -1,6 +1,8 @@
 //! rustc --edition 2021 -O tools/pack.rs -o target/pack.exe
-//! pack.exe pack|verify SNIMZO.EXE FFMPEG-9.1-FULL_BUILD SETUP.EXE
-//! Both commands read inputs as data only. Verification streams the actual
+//! pack.exe pack|verify SNIMZO.EXE FFMPEG-9.1-MINIMAL SETUP.EXE
+//! pack.exe export-encoder SETUP.EXE NEW-OUTPUT-DIRECTORY
+//! The minimal package must contain bin/ffmpeg.exe, LICENSE and README.txt.
+//! The commands read inputs as data only. Verification streams the actual
 //! installer decoder into byte comparisons without writing extracted files.
 
 use std::fs::{self, File, OpenOptions};
@@ -70,6 +72,11 @@ pub(crate) fn checked(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn originals(app: &Path, root: &Path) -> io::Result<Vec<File>> {
+    if !bundle::PINNED {
+        return Err(io::Error::other(
+            "FFmpeg 9.1 minimal is disabled. Set the three reviewed ASSETS sizes and SHA-256 pins in src/ffmpeg_assets.rs and rebuild both Snimzo and pack.exe.",
+        ));
+    }
     let mut exe = locked(app)?;
     if bundle::image_size(&mut exe)? != exe.metadata()?.len() {
         return Err(io::Error::other(
@@ -84,7 +91,13 @@ pub(crate) fn originals(app: &Path, root: &Path) -> io::Result<Vec<File>> {
             root.to_owned()
         };
         let mut file = locked(&path.join(name))?;
-        if file.metadata()?.len() != size || sha256(&mut file)? != hash {
+        let length = file.metadata()?.len();
+        if name == "ffmpeg.exe" && length == bundle::GYAN_ASSETS[0].1 && length != size {
+            return Err(io::Error::other(
+                "Expected Snimzo FFmpeg 9.1 minimal. The Gyan Full package is for compatibility only.",
+            ));
+        }
+        if length != size || sha256(&mut file)? != hash {
             return Err(io::Error::other(format!(
                 "Wrong size or SHA-256 for {name}"
             )));
@@ -198,11 +211,68 @@ pub(crate) fn verify(files: &mut [File], setup: &mut File) -> io::Result<()> {
     Ok(())
 }
 
+/// Export only a verified recording package for an offline rebuild. The input
+/// stays locked for both passes. Never write the untrusted PE from the setup.
+fn export_encoder(source: &Path, directory: &Path) -> io::Result<()> {
+    let mut setup = locked(source)?;
+    if !bundle::extract(&mut setup, |_, _| Ok(()))? {
+        return Err(io::Error::other("Missing installer payload"));
+    }
+    let directory = std::path::absolute(directory)?;
+    if directory
+        .file_name()
+        .is_none_or(|name| name.eq_ignore_ascii_case("0_SBX_FOLDER"))
+    {
+        return Err(io::Error::other("Invalid output directory"));
+    }
+    checked(
+        directory
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing parent"))?,
+    )?;
+    fs::create_dir(&directory)?;
+    let dir = checked(&directory)?;
+    fs::create_dir(dir.join("bin"))?;
+    let bin = checked(&dir.join("bin"))?;
+    let targets = [
+        bin.join(ASSETS[0].0),
+        dir.join(ASSETS[1].0),
+        dir.join(ASSETS[2].0),
+    ];
+    let mut files = Vec::new();
+    setup.rewind()?;
+    let result = bundle::extract(&mut setup, |index, bytes| {
+        if index > 0 {
+            if index > files.len() {
+                files.push(
+                    OpenOptions::new()
+                        .write(true)
+                        .share_mode(0)
+                        .create_new(true)
+                        .open(&targets[index - 1])?,
+                );
+            }
+            files[index - 1].write_all(bytes)?;
+        }
+        Ok(())
+    });
+    if !result? || files.len() != 3 {
+        return Err(io::Error::other("Missing verified encoder"));
+    }
+    for file in files {
+        file.sync_all()?;
+    }
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 3 && args[0] == "export-encoder" {
+        return export_encoder(Path::new(&args[1]), Path::new(&args[2]));
+    }
     if args.len() != 4 || !(args[0] == "pack" || args[0] == "verify") {
         return Err(io::Error::other(
-            "Usage: pack.exe pack|verify SNIMZO.EXE FFMPEG-9.1-FULL_BUILD SETUP.EXE",
+            "Usage: pack.exe pack|verify SNIMZO.EXE FFMPEG-9.1-MINIMAL SETUP.EXE\n       pack.exe export-encoder SETUP.EXE NEW-OUTPUT-DIRECTORY",
         ));
     }
     let mut files = originals(Path::new(&args[1]), Path::new(&args[2]))?;

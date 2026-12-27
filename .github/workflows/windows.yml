@@ -1,0 +1,121 @@
+name: Build and verify Windows setup
+
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_run:
+        description: Successful FFmpeg workflow run in this repository
+        required: true
+        type: string
+  push:
+    branches: [build/windows-offline]
+    paths:
+      - .github/workflows/windows.yml
+      - packaging/windows/*.ps1
+      - src/ffmpeg_assets.rs
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  setup:
+    name: Windows x64 offline setup
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      RUSTUP_TOOLCHAIN: "1.101.0"
+      CARGO_BUILD_JOBS: "4"
+      FFMPEG_RUN: ${{ inputs.ffmpeg_run || '52079966810' }}
+      SOURCE_SHA256: fc3caf35bc9de63c64b7f145543ec1ddd1d93d5b6407d639e8613f74159186aa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the encoder and test probe
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-tools
+          run-id: ${{ env.FFMPEG_RUN }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: encoder
+      - name: Fetch the matching source archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-sources
+          run-id: ${{ env.FFMPEG_RUN }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: dist
+      - name: Check encoder source and prepare the Rust toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $Source = 'dist/Snimzo-FFmpeg-9.1-sources.tar.gz'
+          if ((Get-FileHash -LiteralPath $Source).Hash -ine $env:SOURCE_SHA256) { throw 'Incorrect encoder source archive' }
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt --no-self-update
+          rustc -vV
+          cargo fmt --all -- --check
+          rustfmt --edition 2021 --check tools/pack.rs
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+      - name: Test, build and verify the full offline installer
+        shell: pwsh
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./packaging/windows/build.ps1 -Test -FFmpegRoot ./encoder
+          ./packaging/windows/verify.ps1 -FFmpegRoot ./encoder
+          Get-ChildItem -LiteralPath dist -File | Sort-Object Name | ForEach-Object {
+            $checksum=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            Write-Output "RELEASE $($_.Name) $($_.Length) $checksum"
+          }
+      - name: Check a clean per-user installation on a disposable desktop
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $session = (Get-Process -Id $PID).SessionId
+          if (!(Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -EQ $session)) {
+            Write-Output 'No Explorer shell in the runner session. Desktop installation test skipped.'
+            exit 0
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Snimzo'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Snimzo.9c1189c2-5985-45a1-8616-fdf9e23cf1ba'
+          if ((Test-Path -LiteralPath $dir) -or (Test-Path -LiteralPath $key)) { throw 'Expected a fresh profile' }
+          $app = Get-Item -LiteralPath 'dist/snimzo.exe'
+          $version = $app.VersionInfo.FileVersion
+          $setup = Get-Item -LiteralPath "dist/Snimzo-Setup-$version-x64.exe"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '--install-confirmed' -WindowStyle Hidden -PassThru
+          if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'The installer did not confirm tray startup' }
+          $files = @{
+            'snimzo.exe' = $app.FullName
+            'ffmpeg.exe' = 'encoder/bin/ffmpeg.exe'
+            'FFmpeg-LICENSE.txt' = 'encoder/LICENSE'
+            'FFmpeg-README.txt' = 'encoder/README.txt'
+          }
+          foreach ($item in $files.GetEnumerator()) {
+            if ((Get-FileHash -LiteralPath (Join-Path $dir $item.Key)).Hash -cne (Get-FileHash -LiteralPath $item.Value).Hash) {
+              throw "Invalid installed file $($item.Key)"
+            }
+          }
+          $record = Get-ItemProperty -LiteralPath $key
+          if ($record.DisplayVersion -cne $version -or !(Test-Path -LiteralPath $record.SnimzoShortcutPath)) { throw 'Registration was not installed' }
+          $autorun = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Snimzo
+          if ($autorun -ine ('"' + (Join-Path $dir 'snimzo.exe') + '"')) { throw 'Unexpected sign-in entry' }
+          if ((Get-ItemPropertyValue 'HKCU:\Control Panel\Keyboard' -Name PrintScreenKeyForSnippingEnabled) -ne 0) { throw 'Unexpected Print Screen preference' }
+          Write-Output 'Installation, hashes, shortcut, login, Print Screen and tray launch passed.'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release
+          path: |
+            dist/Snimzo-Setup-*-x64.exe
+            dist/snimzo.exe
+            dist/Snimzo-FFmpeg-9.1-sources.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

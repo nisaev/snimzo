@@ -1,5 +1,9 @@
 //! Prefer the bundled FFmpeg, then the pinned WinGet package. Never
 //! launch an executable found by searching the current directory or PATH.
+#[path = "../../ffmpeg_assets.rs"]
+mod ffmpeg_assets;
+
+use ffmpeg_assets::{Asset, ASSETS, GYAN_ASSETS, PINNED};
 use std::{
     fs::{File, OpenOptions},
     io::Read,
@@ -15,40 +19,65 @@ use std::{
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WINGET: &str = r"Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe";
 
-// Both supported locations must match the verified Windows package.
-// A file next to the executable is subject to the same checks as WinGet.
-const GYAN_91_FULL_BYTES: u64 = 231_078_400;
-const GYAN_91_FULL: [u8; 32] = [
-    0x3a, 0xb4, 0xa9, 0xc4, 0x04, 0x50, 0x4e, 0xbf, 0xf6, 0x66, 0x2d, 0x6a, 0x48, 0x66, 0x1d, 0xb9,
-    0x52, 0xf8, 0x8e, 0xe7, 0xfb, 0x7d, 0x59, 0x49, 0xa7, 0x11, 0xca, 0xd7, 0xa7, 0x63, 0xb2, 0xcf,
-];
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Location {
+    Adjacent,
+    WinGet,
+}
+
+impl Location {
+    fn encoders(self) -> &'static [Asset] {
+        const LOCAL: [Asset; 2] = [ASSETS[0], GYAN_ASSETS[0]];
+        const GYAN: [Asset; 1] = [GYAN_ASSETS[0]];
+        match self {
+            Self::Adjacent if PINNED => &LOCAL,
+            _ => &GYAN,
+        }
+    }
+
+    #[cfg(test)]
+    fn probes(self) -> &'static [Asset] {
+        use ffmpeg_assets::{FFPROBE, GYAN_FFPROBE};
+        const LOCAL: [Asset; 2] = [FFPROBE, GYAN_FFPROBE];
+        const GYAN: [Asset; 1] = [GYAN_FFPROBE];
+        match self {
+            Self::Adjacent if FFPROBE.2 != [0; 32] => &LOCAL,
+            _ => &GYAN,
+        }
+    }
+}
+
+fn trusted(pins: &[Asset], size: u64, hash: [u8; 32]) -> bool {
+    hash != [0; 32] && pins.iter().any(|asset| asset.1 == size && asset.2 == hash)
+}
 
 fn allowed(path: &Path) -> bool {
     path.is_absolute()
         && matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-        && !path
-            .components()
-            .any(|c| c.as_os_str().eq_ignore_ascii_case("0_SBX_FOLDER"))
+        && !path.components().any(|c| {
+            c == Component::ParentDir || c.as_os_str().eq_ignore_ascii_case("0_SBX_FOLDER")
+        })
 }
 
 pub(super) struct Program {
     pub(super) path: PathBuf,
+    hash: [u8; 32],
     // Prevent deletion or modification between verification and CreateProcess.
     _guard: File,
 }
 
-pub(crate) fn verified_ffmpeg(path: &Path) -> bool {
-    Program::check(path, GYAN_91_FULL_BYTES, GYAN_91_FULL).is_some()
+pub(crate) fn verified_ffmpeg(path: &Path) -> Option<[u8; 32]> {
+    Program::check(path, Location::Adjacent.encoders()).map(|file| file.hash)
 }
 
 pub(super) fn installation_hint() -> &'static str {
     tr!(
-        "Переустановите Snimzo из полного комплекта. Для переносимой версии поместите рядом со snimzo.exe проверенный ffmpeg.exe из Gyan FFmpeg 9.1 Full для Windows.",
-        "Reinstall Snimzo using the full installer. For the portable version, place the verified ffmpeg.exe from Gyan FFmpeg 9.1 Full for Windows next to snimzo.exe."
+        "Переустановите Snimzo из автономного установщика. Для переносимой версии положите рядом со snimzo.exe проверенный ffmpeg.exe из комплекта Snimzo или Gyan FFmpeg 9.1 Full для Windows.",
+        "Reinstall Snimzo using the offline installer. For the portable version, put the verified ffmpeg.exe from Snimzo or Gyan FFmpeg 9.1 Full for Windows next to snimzo.exe."
     )
 }
 
-fn candidates() -> impl Iterator<Item = PathBuf> {
+fn candidates() -> impl Iterator<Item = (PathBuf, Location)> {
     locations(std::env::current_exe().ok(), || {
         crate::windows::setup::local_app_data().ok()
     })
@@ -57,16 +86,18 @@ fn candidates() -> impl Iterator<Item = PathBuf> {
 fn locations(
     app: Option<PathBuf>,
     local_app_data: impl FnOnce() -> Option<PathBuf>,
-) -> impl Iterator<Item = PathBuf> {
-    let adjacent = app.map(|exe| exe.with_file_name("ffmpeg.exe"));
-    let installed = std::iter::once_with(|| local_app_data().map(|local| local.join(WINGET)));
+) -> impl Iterator<Item = (PathBuf, Location)> {
+    let adjacent = app.map(|exe| (exe.with_file_name("ffmpeg.exe"), Location::Adjacent));
+    let installed = std::iter::once_with(|| {
+        local_app_data().map(|local| (local.join(WINGET), Location::WinGet))
+    });
     adjacent.into_iter().chain(installed.flatten())
 }
 
 impl Program {
     pub(super) fn find() -> Result<Self, String> {
         candidates()
-            .find_map(|path| Self::check(&path, GYAN_91_FULL_BYTES, GYAN_91_FULL))
+            .find_map(|(path, location)| Self::check(&path, location.encoders()))
             .ok_or_else(|| {
                 trf!(
                     "Не найден проверенный ffmpeg.exe. {}",
@@ -76,7 +107,7 @@ impl Program {
             })
     }
 
-    fn check(requested: &Path, length: u64, digest: [u8; 32]) -> Option<Self> {
+    fn check(requested: &Path, pins: &[Asset]) -> Option<Self> {
         if !allowed(requested) {
             return None;
         }
@@ -95,30 +126,35 @@ impl Program {
         let mut file = OpenOptions::new()
             .read(true)
             .share_mode(1)
+            .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
             .open(&path)
             .ok()?;
         let meta = file.metadata().ok()?;
-        if !meta.is_file() || meta.len() != length {
+        if !meta.is_file()
+            || meta.file_attributes() & REPARSE_POINT != 0
+            || !pins.iter().any(|pin| pin.1 == meta.len())
+        {
             return None;
         }
-        if sha256(&mut file)? != digest {
+        let hash = sha256(&mut file)?;
+        if !trusted(pins, meta.len(), hash) {
             return None;
         }
-        Some(Self { path, _guard: file })
+        Some(Self {
+            path,
+            hash,
+            _guard: file,
+        })
     }
 
     #[cfg(test)]
     pub(super) fn probe() -> Self {
-        let digest = [
-            0xff, 0x18, 0x1a, 0x5b, 0x52, 0x66, 0x4a, 0xae, 0x7a, 0x9f, 0x67, 0x3c, 0x3a, 0x71,
-            0x84, 0x40, 0x70, 0x6b, 0x33, 0x51, 0x1e, 0x8a, 0x3e, 0x38, 0x06, 0x4f, 0xf4, 0xf2,
-            0x1f, 0x1a, 0x7b, 0xed,
-        ];
-        // The installer only bundles ffmpeg.exe. For integration tests an
-        // independently verified ffprobe from the same WinGet build is fine.
+        // The optional adjacent test tool is never part of the installer.
         candidates()
-            .find_map(|path| Self::check(&path.with_file_name("ffprobe.exe"), 230_862_848, digest))
-            .expect("ffprobe.exe from Gyan FFmpeg 9.1 Full is required for the video test")
+            .find_map(|(path, location)| {
+                Self::check(&path.with_file_name("ffprobe.exe"), location.probes())
+            })
+            .expect("The video test requires a pinned Snimzo or Gyan FFmpeg 9.1 Full ffprobe.exe")
     }
 
     pub(super) fn base(&self) -> Command {
@@ -220,15 +256,58 @@ mod tests {
         let local = PathBuf::from(r"C:\Users\Example\AppData\Local");
         let bundled = app.with_file_name("ffmpeg.exe");
         let mut paths = locations(Some(app), || Some(local.clone()));
-        assert_eq!(paths.next(), Some(bundled));
-        assert_eq!(paths.next(), Some(local.join(WINGET)));
+        assert_eq!(paths.next(), Some((bundled, Location::Adjacent)));
+        assert_eq!(paths.next(), Some((local.join(WINGET), Location::WinGet)));
         assert_eq!(paths.next(), None);
         assert_eq!(locations(None, || None).next(), None);
     }
 
     #[test]
+    fn adjacent_and_winget_use_distinct_encoder_allowlists() {
+        let (_, full_size, full_hash) = GYAN_ASSETS[0];
+        let (_, size, hash) = ASSETS[0];
+        let local = Location::Adjacent.encoders();
+        let installed = Location::WinGet.encoders();
+        assert_eq!(installed, &[GYAN_ASSETS[0]]);
+        assert!(trusted(local, full_size, full_hash));
+        assert!(trusted(installed, full_size, full_hash));
+        assert_eq!(trusted(local, size, hash), PINNED);
+        assert!(!trusted(installed, size, hash));
+        assert!(!trusted(local, full_size - 1, full_hash));
+        let mut changed = full_hash;
+        changed[31] ^= 1;
+        assert!(!trusted(local, full_size, changed));
+        assert!(!trusted(&ASSETS, size, [0; 32]));
+    }
+
+    #[test]
+    fn a_size_and_a_digest_from_different_builds_are_not_a_match() {
+        let pins = [("ffmpeg.exe", 100, [1; 32]), ("ffmpeg.exe", 200, [2; 32])];
+        assert!(trusted(&pins, 100, [1; 32]));
+        assert!(trusted(&pins, 200, [2; 32]));
+        assert!(!trusted(&pins, 100, [2; 32]));
+        assert!(!trusted(&pins, 200, [1; 32]));
+    }
+
+    #[test]
+    fn test_probe_has_independent_pins_and_cannot_replace_the_encoder() {
+        let (_, size, hash) = ffmpeg_assets::FFPROBE;
+        let local = Location::Adjacent.probes();
+        let installed = Location::WinGet.probes();
+        assert_eq!(installed.len(), 1);
+        let (_, full_size, full_hash) = installed[0];
+        assert_eq!(full_size, 230_862_848);
+        assert!(trusted(local, full_size, full_hash));
+        assert_eq!(trusted(local, size, hash), hash != [0; 32]);
+        assert!(!trusted(installed, size, hash));
+        assert!(!trusted(Location::Adjacent.encoders(), size, hash));
+        assert!(!trusted(local, GYAN_ASSETS[0].1, GYAN_ASSETS[0].2));
+    }
+
+    #[test]
     fn rejects_relative_paths_and_shared_folders() {
         assert!(!allowed(Path::new("ffmpeg.exe")));
+        assert!(!allowed(Path::new(r"C:\Apps\..\ffmpeg.exe")));
         assert!(!allowed(Path::new(r"\\server\share\ffmpeg.exe")));
         assert!(!allowed(Path::new(r"D:\tmp\0_sbx_folder\bin\ffmpeg.exe")));
         assert!(allowed(Path::new(r"C:\Program Files\Snimzo\ffmpeg.exe")));

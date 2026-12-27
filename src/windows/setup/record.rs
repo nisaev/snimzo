@@ -67,12 +67,15 @@ impl Record {
             )
             .to_owned()
         };
+        let assets = Assets::decode(fields.get(ASSET_HASHES))?;
         if key == migration::APP {
             let version = fields.get("DisplayVersion").ok_or_else(invalid)?;
-            if !["0.2.0", "0.3.0"]
-                .iter()
-                .any(|v| version == &Value::string(v))
-            {
+            // An old registration cannot claim a package the corresponding
+            // Snimok installer never shipped.
+            let supported = (version == &Value::string("0.2.0")
+                && !fields.contains_key(ASSET_HASHES))
+                || (version == &Value::string("0.3.0") && assets.legacy_compatible());
+            if !supported {
                 return Err(invalid());
             }
         } else if key != APP {
@@ -106,7 +109,7 @@ impl Record {
                 Some(1) => true,
                 _ => return Err(invalid()),
             },
-            assets: Assets::decode(fields.get(ASSET_HASHES))?,
+            assets,
         };
         Ok(Self { info, key, fields })
     }

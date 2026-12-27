@@ -592,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Gyan FFmpeg 9.1 Full and ffprobe, only synthetic frames and test pulses"]
+    #[ignore = "requires pinned FFmpeg and ffprobe, only synthetic frames and test pulses"]
     fn av1_variable_timestamps_and_aac_survive_quarter_scale() {
         let verifier = Program::probe();
         let id = SystemTime::now()
@@ -695,6 +695,110 @@ mod tests {
         let empty = Encoder::open(settings, area, &dir).unwrap();
         assert!(empty.finish().is_err());
         fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires pinned FFmpeg and ffprobe, only synthetic frames"]
+    fn packaged_encoders_preserve_codec_and_native_dimensions() {
+        let verifier = Program::probe();
+        let encoder = Program::find().unwrap();
+        let listing = encoder
+            .command()
+            .arg("-encoders")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(listing.status.success());
+        let lines = String::from_utf8(listing.stdout).unwrap();
+        for name in [
+            "libsvtav1",
+            "libaom-av1",
+            "libx264",
+            "libx265",
+            "aac",
+            "h264_nvenc",
+            "hevc_nvenc",
+            "av1_nvenc",
+            "h264_amf",
+            "hevc_amf",
+            "av1_amf",
+            "h264_qsv",
+            "hevc_qsv",
+            "av1_qsv",
+        ] {
+            assert!(
+                lines
+                    .lines()
+                    .any(|line| line.split_whitespace().nth(1) == Some(name)),
+                "missing encoder {name}"
+            );
+        }
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("snimzo-codecs-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for (codec, container, w, h, expected) in [
+            (Codec::Av1, Container::Mp4, 192, 108, "av1"),
+            (Codec::Av1, Container::Mkv, 48, 48, "av1"),
+            (Codec::H264, Container::Mp4, 321, 177, "h264"),
+            (Codec::Hevc, Container::Mkv, 259, 149, "hevc"),
+        ] {
+            let area = Rect {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            };
+            let settings = Settings {
+                codec,
+                container,
+                hardware: false,
+                fps: 25,
+                video_kbps: (codec == Codec::Av1).then_some(750),
+                ..Default::default()
+            };
+            let mut writer = Encoder::open(settings, area, &dir).unwrap();
+            let mut avi = stream::Stream::new(
+                writer.take_input().unwrap(),
+                w as u32,
+                h as u32,
+                settings.fps,
+                false,
+            )
+            .unwrap();
+            let mut frame = vec![0; (w * h * 4) as usize];
+            for index in 0..10u8 {
+                frame.fill(index * 20);
+                avi.video(&frame).unwrap();
+            }
+            drop(avi);
+            let movie = writer.finish().unwrap();
+            let streams = probe(
+                &verifier,
+                &movie,
+                &[
+                    "-show_entries",
+                    "stream=codec_name,width,height",
+                    "-of",
+                    "compact=p=0:nk=0",
+                ],
+            );
+            fs::remove_file(movie).unwrap();
+            let streams = streams.trim();
+            assert_eq!(streams.lines().count(), 1, "{streams}");
+            for value in [
+                format!("codec_name={expected}"),
+                format!("width={w}"),
+                format!("height={h}"),
+            ] {
+                assert!(streams.split('|').any(|kv| kv == value), "{streams}");
+            }
+            eprintln!("{container:?} {streams}");
+        }
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]
