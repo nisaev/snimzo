@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Snimzo</title>
+  <defs>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="35" y1="0" x2="93" y2="128">
+      <stop stop-color="#456174"/>
+      <stop offset="1" stop-color="#17263c"/>
+    </linearGradient>
+    <linearGradient id="panel" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="108" y2="128">
+      <stop stop-color="#1e3448"/>
+      <stop offset="1" stop-color="#091425"/>
+    </linearGradient>
+    <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="30" y1="20" x2="98" y2="110">
+      <stop stop-color="#95ffe4"/>
+      <stop offset="1" stop-color="#30d6c3"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="31" fill="url(#edge)"/>
+  <rect x="2" y="2" width="124" height="124" rx="29" fill="url(#panel)"/>
+  <path d="M74 20 C76 20 77 22 76 24 L70 37 C69 39 68 40 65 40 L45 40 C40 40 37 42 37 46 C37 49 39 51 44 52 L87 60 C103 63 110 70 110 83 C110 99 100 108 83 108 L30 108 C22 108 18 104 18 96 L18 81 C18 79 19 78 21 78 L34 78 C36 78 37 79 37 81 L37 89 L83 89 C88 89 91 87 91 83 C91 80 89 78 84 77 L41 69 C25 66 18 59 18 46 C18 29 28 20 45 20 Z" fill="url(#mint)"/>
+  <circle cx="96" cy="32" r="12" fill="#ff736b"/>
+</svg>

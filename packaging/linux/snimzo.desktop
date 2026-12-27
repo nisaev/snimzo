@@ -1,0 +1,37 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Snimzo
+GenericName=Screenshot tool
+GenericName[ru]=Снимки экрана
+Comment=Capture and annotate screenshots on Wayland or X11
+Comment[ru]=Создавайте снимки экрана и добавляйте пометки в Wayland или X11
+Keywords=screenshot;capture;snipping;annotation;recording;DD;
+Keywords[ru]=снимок;скриншот;захват;ножницы;пометки;запись экрана;DD;
+Icon=snimzo
+TryExec=snimzo
+Exec=snimzo
+Terminal=false
+StartupNotify=false
+Categories=Graphics;RasterGraphics;
+Actions=Region;Full;Video;Settings;
+
+[Desktop Action Region]
+Name=Capture a region
+Name[ru]=Снять область экрана
+Exec=snimzo --region
+
+[Desktop Action Full]
+Name=Capture the full screen
+Name[ru]=Снять весь экран
+Exec=snimzo --full
+
+[Desktop Action Video]
+Name=Record the screen (X11 with FFmpeg)
+Name[ru]=Записать видео с экрана (X11 и FFmpeg)
+Exec=snimzo --video
+
+[Desktop Action Settings]
+Name=Open settings
+Name[ru]=Открыть настройки
+Exec=snimzo --settings

@@ -1,0 +1,30 @@
+[package]
+name = "snimzo"
+version = "0.3.0"
+edition = "2021"
+publish = false
+build = false
+description = "Snimzo — screenshots, annotations and screen recording by DD"
+authors = ["DD"]
+license = "MIT"
+repository = "https://github.com/nisaev/snimzo"
+
+[[bin]]
+name = "snimzo"
+path = "../src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { version = "=0.2.2", default-features = false, features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { version = "=0.2.2", default-features = false, features = ["runtime_shaders", "font-kit"] }
+
+[profile.release]
+opt-level = "s"
+strip = "symbols"
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+
+[profile.dev]
+debug = 0

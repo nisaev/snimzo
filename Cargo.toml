@@ -1,0 +1,22 @@
+[package]
+name = "snimzo"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "Snimzo — screenshots, annotations and screen recording by DD"
+authors = ["DD"]
+license = "MIT"
+repository = "https://github.com/nisaev/snimzo"
+
+[target.'cfg(windows)'.dependencies]
+gpui = { version = "=0.2.2", default-features = false }
+
+[profile.release]
+opt-level = "s"
+strip = "symbols"
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+
+[profile.dev]
+debug = 0
