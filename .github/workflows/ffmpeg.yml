@@ -104,3 +104,43 @@ jobs:
           path: snimzo-ffmpeg-9.1/dist/
           retention-days: 7
           if-no-files-found: error
+
+  verify:
+    name: Verify the recording package on Windows
+    needs: link
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-tools
+          digest-mismatch: error
+      - name: Validate hashes and exercise synthetic video and audio
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $names = @('bin/ffmpeg.exe','ffprobe.exe','README.txt','LICENSE')
+          $expected = @(Get-Content -LiteralPath 'SHA256SUMS')
+          if ($expected.Count -ne $names.Count) { throw 'Unexpected checksum list' }
+          foreach ($file in $names) {
+            $checksum=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($expected -cnotcontains "$checksum  $file") { throw "Invalid checksum for $file" }
+            Write-Output "PIN $file $((Get-Item -LiteralPath $file).Length) $checksum"
+          }
+          $encoder = '.\bin\ffmpeg.exe'
+          & $encoder -version
+          $protocols = & $encoder -hide_banner -protocols
+          if ($protocols -match '^\s*(http|https|tcp|udp|rtmp|tls)\s*$') { throw 'Unexpected network protocol' }
+          $encoders = & $encoder -hide_banner -encoders
+          foreach ($required in 'libsvtav1','libaom-av1','libx264','libx265','aac','av1_nvenc','av1_amf','av1_qsv','h264_nvenc','h264_amf','h264_qsv','hevc_nvenc','hevc_amf','hevc_qsv') {
+            if (!($encoders -match "\s$required\s")) { throw "Missing $required" }
+          }
+          $movie = Join-Path $env:RUNNER_TEMP synthetic.mp4
+          & $encoder -hide_banner -v error -xerror -f lavfi -i testsrc=size=2000x2000:rate=10 -f lavfi -i anullsrc=r=48000:cl=stereo -t 0.5 -vf scale=500:500,setsar=1 -pix_fmt yuv420p -c:v libsvtav1 -preset 10 -svtav1-params 'lp=3:rtc=1:pred-struct=1:tune=1' -c:a aac -b:a 128k $movie
+          $info = (& '.\ffprobe.exe' -v error -of json -show_entries stream=codec_name,width,height,sample_rate,channels $movie | Out-String) | ConvertFrom-Json
+          $video = $info.streams | Where-Object codec_name -EQ av1
+          $audio = $info.streams | Where-Object codec_name -EQ aac
+          if ($video.width -ne 500 -or $video.height -ne 500 -or $audio.sample_rate -ne 48000 -or $audio.channels -ne 2) { throw 'Invalid scaled AV1 recording' }
+          $info.streams | Format-List
+          & $encoder -v error -xerror -i $movie -map 0:a:0 -f s16le (Join-Path $env:RUNNER_TEMP audio.pcm)

@@ -94,7 +94,7 @@ build_tools() {
             --enable-dxva2 --enable-d3d11va \
             --enable-protocol=pipe,fd,file --enable-demuxer=avi,matroska,mov --enable-indev=lavfi \
             --enable-filter=scale,setsar,format,aformat,aresample,testsrc,color,anullsrc,anull,null,fps,trim,atrim,sine \
-            --enable-muxer=mp4,matroska,null --enable-parser=av1,h264,hevc,aac \
+            --enable-muxer=mp4,matroska,null,pcm_s16le --enable-parser=av1,h264,hevc,aac \
             --enable-encoder=aac,libsvtav1,libaom_av1,libx264,libx265,wrapped_avframe,pcm_s16le,rawvideo \
             --enable-encoder=av1_nvenc,h264_nvenc,hevc_nvenc,av1_qsv,h264_qsv,hevc_qsv,av1_amf,h264_amf,hevc_amf \
             --enable-decoder=rawvideo,pcm_s16le,wrapped_avframe,h264,hevc,aac,av1,libaom_av1 \

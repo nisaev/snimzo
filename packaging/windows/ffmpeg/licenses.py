@@ -57,7 +57,7 @@ for f in sorted(Path("/usr/share/doc").glob("gcc-*/copyright")):
 
 license_text = (
     "FFmpeg 9.1 for Snimzo on Windows x64\n"
-    "This build of FFmpeg is distributed under the GNU General Public License, version 3.\n"
+    "This build of FFmpeg is distributed under the GNU General Public License, version 3 or later.\n"
     "The licenses of its constituents and included notices follow.\n\n"
 )
 (dist / "LICENSE").write_text(license_text + "\n".join(sections), encoding="utf-8")
@@ -72,7 +72,7 @@ tools = subprocess.check_output(
 readme = f"""FFmpeg 9.1 for Snimzo on Windows x64
 
 FFmpeg is a separate command-line program from https://ffmpeg.org/.
-This GPLv3 build is compiled for local recording. No network protocols are enabled.
+This GPLv3-or-later build is compiled for local recording. No network protocols are enabled.
 Snimzo is an independent program by DD, distributed under the MIT license.
 See FFmpeg-LICENSE.txt for FFmpeg's license and third-party notices.
 
