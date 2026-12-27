@@ -103,6 +103,34 @@ fn command(arg: &str) -> Option<Event> {
     }
 }
 
+fn help() -> &'static str {
+    if cfg!(target_os = "macos") {
+        tr!(
+            "snimzo [--region | --full | --settings]\n  Для снимка основного дисплея разрешите запись экрана в настройках macOS.",
+            "snimzo [--region | --full | --settings]\n  Allow screen recording in macOS settings to capture the main display."
+        )
+    } else {
+        tr!(
+            "snimzo [--region | --full | --video | --settings]\n  Для записи видео нужны локальный сеанс X11 и FFmpeg.",
+            "snimzo [--region | --full | --video | --settings]\n  --video requires local X11 and FFmpeg."
+        )
+    }
+}
+
+fn recording_unavailable() -> &'static str {
+    if cfg!(target_os = "macos") {
+        tr!(
+            "В этой версии для macOS доступны снимки и разметка. Запись видео пока не поддерживается.",
+            "This macOS preview supports screenshots and annotation. Video recording is not yet available."
+        )
+    } else {
+        tr!(
+            "Для записи видео нужны локальный сеанс X11 и FFmpeg.",
+            "Recording requires a local X11 session and FFmpeg."
+        )
+    }
+}
+
 pub fn run() {
     #[cfg(target_os = "linux")]
     if desktop::handle_helper() {
@@ -114,11 +142,11 @@ pub fn run() {
         println!("{} {}", brand::PRODUCT, brand::VERSION);
         return;
     }
+    crate::preferences::refresh_language();
     if first == "--help" || first == "-h" {
-        println!("{} {} · DD\n  snimzo [--region | --full | --video | --settings]\n  --video requires local X11 and FFmpeg.",brand::PRODUCT,brand::VERSION);
+        println!("{} {} · DD\n  {}", brand::PRODUCT, brand::VERSION, help());
         return;
     }
-    crate::preferences::refresh_language();
     let mode = command(&first);
     if mode.is_some() && args.next().as_deref() == Some("--after-launcher") {
         std::thread::sleep(Duration::from_millis(300));
@@ -126,11 +154,7 @@ pub fn run() {
     // A portal might wait for consent. There is no GPUI event loop to block yet.
     let captured = match mode {
         Some(Event::Preferences) | None => Ok(None),
-        Some(Event::Video) if !desktop::can_record() => Err(tr!(
-            "Для записи нужны локальный X11 и FFmpeg.",
-            "Recording requires a local X11 session and FFmpeg."
-        )
-        .into()),
+        Some(Event::Video) if !desktop::can_record() => Err(recording_unavailable().into()),
         _ => desktop::capture(),
     };
     if matches!(mode, Some(Event::Full | Event::Region | Event::Video))
@@ -537,6 +561,18 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn help_only_lists_commands_available_on_this_platform() {
+        for flag in ["--region", "--full", "--settings"] {
+            assert!(help().contains(flag));
+        }
+        assert_eq!(help().contains("--video"), cfg!(target_os = "linux"));
+        assert_eq!(
+            recording_unavailable().contains("X11"),
+            cfg!(target_os = "linux")
+        );
+    }
+
     #[test]
     fn only_known_commands_are_capture_requests() {
         assert_eq!(command("--settings"), Some(Event::Preferences));

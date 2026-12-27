@@ -766,7 +766,7 @@ impl State {
     }
 }
 
-/// Only the five literal destinations shown by the About page are allowed.
+/// Only the literal destinations shown by the About page are allowed.
 /// Reject changes to a URL before UTF-16 conversion, including embedded NULs.
 pub fn open_url(url: &str) -> Result<(), String> {
     if !matches!(
@@ -776,6 +776,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
             | "https://gpui.rs/"
             | "https://rust-lang.org/"
             | "https://ffmpeg.org/"
+            | crate::brand::ENCODER_NOTICES
     ) {
         return Err(tr!(
             "Этой ссылки нет в списке разрешённых адресов.",
@@ -1388,6 +1389,7 @@ mod tests {
             "https://gpui.rs/",
             "https://rust-lang.org/",
             "https://ffmpeg.org/",
+            crate::brand::ENCODER_NOTICES,
         ] {
             assert_eq!(open_url(url), Ok(()));
             for suffix in ["/", "?extra=1", "#fragment", "\0", " ", "\n"] {

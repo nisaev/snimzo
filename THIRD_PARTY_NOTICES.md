@@ -20,13 +20,19 @@ To regenerate an inventory from the locked dependency graph and a populated Carg
 
 ## FFmpeg
 
-Snimzo runs [FFmpeg](https://ffmpeg.org/) as a separate process for video and audio. The public Windows setup program contains Snimzo and the setup code. If you request recording or an offline installer, it retrieves the unmodified static **FFmpeg 9.1 Full** build directly from [Gyan's release](https://github.com/GyanD/codexffmpeg/releases/tag/9.1), a Windows build provider [listed by FFmpeg](https://ffmpeg.org/download.html#build-windows).
+Snimzo runs [FFmpeg](https://ffmpeg.org/) as an independent command-line program. Snimzo sends standard AVI on the process's input and receives the chosen media format on its output. The programs do not link to each other's libraries.
 
-- The provider identifies this build as [GPL version 3](licenses/FFmpeg-GPL-3.0.txt). See the [build information and library list](https://www.gyan.dev/ffmpeg/builds/#libraries).
-- The provider identifies [FFmpeg revision 74e4393595](https://github.com/FFmpeg/FFmpeg/commit/74e4393595) as the upstream FFmpeg source. A [source archive](https://github.com/FFmpeg/FFmpeg/archive/74e4393595.tar.gz) is available for that revision.
-- The [pinned 7z archive](https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.7z) has SHA-256 `1a86f2c8b51b4990ae9a0b0f8bd4f345f5c79389d293ac3fda128a58ec507b16`.
-- The extracted `ffmpeg.exe` has SHA-256 `3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf`.
+### Windows offline setup 0.3.1
 
-The locally generated offline installer includes that executable, the provider’s license and build description. They are installed as `ffmpeg.exe`, `FFmpeg-LICENSE.txt` and `FFmpeg-README.txt`. Before redistributing a bundled copy, review [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6) and provide the complete corresponding source for the distributed build, including covered third-party components. The FFmpeg revision alone identifies only the upstream FFmpeg portion.
+The installer includes a separate FFmpeg 9.1 executable built for Snimzo on Windows x64. This FFmpeg build is distributed under the [GNU General Public License, version 3](licenses/FFmpeg-GPL-3.0.txt) or, at your option, any later version. It includes GPL-enabled components, including x264 and x265. The installation places the license texts, notices, build configuration, source locations and checksum alongside `ffmpeg.exe` in `FFmpeg-LICENSE.txt` and `FFmpeg-README.txt`.
 
-Linux recording uses the distribution's installation at `/usr/bin/ffmpeg`. Linux packages and the macOS app do not include FFmpeg. OS libraries, desktop portals and other system utilities are supplied by their respective platforms.
+- **[Download the complete corresponding source and build scripts for this encoder](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-FFmpeg-9.1-sources.tar.gz)**. This archive is available without payment or an account from the same GitHub release as the installer. It is separate from GitHub’s automatically generated Snimzo source archives. No source download is required to use Snimzo.
+- [FFmpeg revision 97bfcd7fe3](https://github.com/FFmpeg/FFmpeg/commit/97bfcd7fe358ea076d7a52b2dcd623df140bcfb6) is from the 9.1 release branch. The [source lock](packaging/windows/ffmpeg/sources.lock) lists the revisions of SVT-AV1, libaom, x264, x265, Intel oneVPL, NVIDIA codec headers and AMD AMF headers. [Build instructions](packaging/windows/ffmpeg/README.md) include a MinGW compatibility adjustment in Intel’s dispatcher. The FFmpeg sources are unmodified.
+- [Pinned file sizes and SHA-256 values](src/ffmpeg_assets.rs) identify the exact files the program accepts. [Release checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.1/SHA256SUMS.txt) identify the installer and corresponding source archive.
+- If you distribute a copy with FFmpeg, retain the component notices and provide corresponding source in accordance with [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6). The MIT license for Snimzo does not supersede any component license or grant third-party patent rights.
+
+### Existing installations and other platforms
+
+A previously installed [Gyan FFmpeg 9.1 Full](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) is still recognized by its published file identity. That separate build has its own GPLv3 notices and [component list](https://www.gyan.dev/ffmpeg/builds/#libraries). The 0.3.1 installer neither downloads nor redistributes Gyan's build. The source archive linked above corresponds only to the FFmpeg binary shipped with Snimzo 0.3.1.
+
+Linux recording uses the distribution's installation at `/usr/bin/ffmpeg`. The Linux and macOS packages do not ship FFmpeg. OS libraries, desktop portals and other system utilities are supplied by their respective platforms.

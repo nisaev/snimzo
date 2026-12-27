@@ -95,6 +95,8 @@ jobs:
           codesign --verify --strict --all-architectures --verbose=2 "$app"
           codesign -dv --verbose=4 "$app" 2>&1 | grep '^Signature=adhoc'
           test "$("$exe" --version)" = "Snimzo $version"
+          usage=$("$exe" --help)
+          [[ "$usage" == *--region* && "$usage" == *--full* && "$usage" != *--video* ]]
           sha=$(shasum -a 256 "$archive" | awk '{print $1}')
           echo "$sha  ${archive##*/}"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
@@ -123,7 +125,8 @@ jobs:
   universal:
     name: macOS · universal
     needs: package
-    runs-on: macos-26
+    # Packaging also runs lipo on Intel, independently of Apple Silicon runner capacity.
+    runs-on: macos-26-intel
     timeout-minutes: 10
     permissions: {}
     env:

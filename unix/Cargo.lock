@@ -4695,7 +4695,7 @@ checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 
 [[package]]
 name = "snimzo"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "gpui",
 ]

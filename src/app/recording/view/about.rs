@@ -52,7 +52,7 @@ impl Panel {
                 License::Rust,
             ),
             (
-                "FFmpeg 9.1 · Gyan",
+                "FFmpeg 9.1",
                 "GPL v3",
                 Some("https://ffmpeg.org/"),
                 License::Ffmpeg,
@@ -98,6 +98,17 @@ impl Panel {
                     ),
             );
             if active {
+                #[cfg(windows)]
+                if kind == License::Ffmpeg {
+                    content = content.child(link(
+                        cx,
+                        tr!(
+                            "Исходники и сборка FFmpeg",
+                            "FFmpeg source and build instructions"
+                        ),
+                        brand::ENCODER_NOTICES,
+                    ));
+                }
                 let page = if kind == License::Dependencies {
                     let pages = brand::notice_pages();
                     let at = self.notice_page;
@@ -148,8 +159,8 @@ impl Panel {
             }
         }
         let note = if cfg!(windows) {
-            tr!("MIT относится к коду и графике Snimzo. В автономном установщике FFmpeg поставляется отдельно со своей лицензией.",
-                "MIT covers Snimzo code and artwork. The offline installer includes a separate FFmpeg executable and its license.")
+            tr!("MIT относится к коду и графике Snimzo. Установщик включает отдельную программу FFmpeg и её лицензию GPLv3.",
+                "MIT covers Snimzo code and artwork. Setup includes FFmpeg as a separate program under GPLv3.")
         } else {
             tr!("MIT относится к коду и графике Snimzo. У системных библиотек собственные лицензии.",
                 "MIT covers Snimzo code and artwork. System libraries keep their own licenses.")
