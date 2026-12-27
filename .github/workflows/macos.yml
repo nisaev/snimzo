@@ -1,0 +1,167 @@
+name: Build macOS packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: macOS · ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            arch: x86_64
+            triple: x86_64-apple-darwin
+          - runner: macos-26
+            arch: arm64
+            triple: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      ARCH: ${{ matrix.arch }}
+      RUST_TRIPLE: ${{ matrix.triple }}
+      RUSTUP_TOOLCHAIN: "1.101.0"
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check native tools and fetch locked dependencies
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$ARCH"
+          sw_vers
+          xcodebuild -version
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
+          rustc -vV
+          test "$(rustc -vV | awk '$1 == "host:" {print $2}')" = "$RUST_TRIPLE"
+          cargo fmt --manifest-path unix/Cargo.toml --all -- --check
+          cargo fetch --manifest-path unix/Cargo.toml --locked --target "$RUST_TRIPLE"
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+
+      - name: Run tests with synthetic inputs
+        run: cargo test --manifest-path unix/Cargo.toml --frozen
+
+      - name: Build and ad hoc sign the native app
+        run: |
+          bash packaging/macos/build.sh native
+          git diff --exit-code -- unix/Cargo.toml unix/Cargo.lock
+
+      - &verify
+        name: Verify the packaged app
+        id: verify
+        run: |
+          set -euo pipefail
+          archives=(dist/macos/Snimzo-*-macOS-"$ARCH".zip)
+          test "${#archives[@]}" -eq 1
+          archive="${archives[0]}"
+          unzip -tq "$archive"
+          unpacked=$(mktemp -d "$RUNNER_TEMP/verify.XXXXXX")
+          ditto -x -k "$archive" "$unpacked"
+          app="$unpacked/Snimzo.app"
+          exe="$app/Contents/MacOS/snimzo"
+          plist="$app/Contents/Info.plist"
+          plutil -lint "$plist"
+          version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist")
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" = com.dd.snimzo
+          test "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" = "$MACOSX_DEPLOYMENT_TARGET"
+          test "$archive" = "dist/macos/Snimzo-$version-macOS-$ARCH.zip"
+          test -x "$exe"
+          test "$(plutil -extract CFBundleExecutable raw -o - "$plist")" = snimzo
+          test -s "$app/Contents/Resources/Snimzo.icns"
+          test -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          if [[ "$ARCH" = universal ]]; then
+            file "$exe" | grep 'Mach-O universal binary'
+            xcrun lipo "$exe" -verify_arch arm64 x86_64
+          else
+            file "$exe" | grep 'Mach-O 64-bit executable'
+            test "$(xcrun lipo -archs "$exe")" = "$ARCH"
+          fi
+          xcrun vtool -show-build "$exe"
+          otool -L "$exe"
+          codesign --verify --strict --all-architectures --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep '^Signature=adhoc'
+          test "$("$exe" --version)" = "Snimzo $version"
+          sha=$(shasum -a 256 "$archive" | awk '{print $1}')
+          echo "$sha  ${archive##*/}"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - &upload
+        name: Upload the original ZIP without repacking
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.verify.outputs.archive }}
+          archive: false
+          if-no-files-found: error
+
+      - &summary
+        name: Compare uploaded SHA-256 and link the download
+        env:
+          SHA: ${{ steps.verify.outputs.sha }}
+          DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          test "${DIGEST#sha256:}" = "$SHA"
+          printf '[Snimzo for %s](%s) · ad hoc signature\n\nSHA-256 %s\n' "$ARCH" "$URL" "$SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  universal:
+    name: macOS · universal
+    needs: package
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      ARCH: universal
+    steps:
+      - name: Download both native ZIPs from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Snimzo-*-macOS-*.zip
+          path: native
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Combine the signed binaries and sign the universal app
+        run: |
+          set -euo pipefail
+          for arch in arm64 x86_64; do
+            archives=(native/Snimzo-*-macOS-"$arch".zip)
+            test "${#archives[@]}" -eq 1
+            ditto -x -k "${archives[0]}" "$arch"
+            app="$arch/Snimzo.app"
+            codesign --verify --strict --all-architectures "$app"
+            test "$(xcrun lipo -archs "$app/Contents/MacOS/snimzo")" = "$arch"
+          done
+          app=Snimzo.app
+          plist="$app/Contents/Info.plist"
+          exe="$app/Contents/MacOS/snimzo"
+          cmp "arm64/$plist" "x86_64/$plist"
+          diff -qr "arm64/$app/Contents/Resources" "x86_64/$app/Contents/Resources"
+          ditto "arm64/$app" "$app"
+          version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist")
+          xcrun lipo -create "arm64/$exe" "x86_64/$exe" -output "$exe"
+          chmod 755 "$exe"
+          codesign --force --sign - --timestamp=none "$app"
+          mkdir -p dist/macos
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/macos/Snimzo-$version-macOS-universal.zip"
+
+      - *verify
+      - *upload
+      - *summary
