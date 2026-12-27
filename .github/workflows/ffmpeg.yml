@@ -2,6 +2,11 @@ name: Build the Windows FFmpeg package
 
 on:
   workflow_dispatch:
+    inputs:
+      source_run:
+        description: Optional previous FFmpeg run ID to rebuild from the reviewed source bundle
+        required: false
+        type: string
   push:
     branches: [build/windows-offline]
     paths:
@@ -19,17 +24,43 @@ jobs:
   source:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE_RUN: ${{ inputs.source_run || '52079966810' }}
+      SOURCE_SHA256: fc3caf35bc9de63c64b7f145543ec1ddd1d93d5b6407d639e8613f74159186aa
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Export pinned sources and publish their build recipe
+      - name: Retrieve a previous source bundle when selected
+        if: env.SOURCE_RUN != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-sources
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: incoming
+      - name: Export pinned sources or verify an existing archive
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+          GIT_HTTP_LOW_SPEED_TIME: "45"
         run: |
           set -euo pipefail
           cd packaging/windows/ffmpeg
           for script in *.sh; do bash -n "$script"; done
-          bash fetch.sh
-          tar -tzf Snimzo-FFmpeg-9.1-sources.tar.gz > "$RUNNER_TEMP/entries"
+          archive=Snimzo-FFmpeg-9.1-sources.tar.gz
+          if [[ -z "$SOURCE_RUN" ]]; then
+            bash fetch.sh
+          else
+            [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+            cp "$GITHUB_WORKSPACE/incoming/$archive" "$archive"
+            echo "$SOURCE_SHA256  $archive" | sha256sum --strict -c -
+          fi
+          sha256sum "$archive"
+          tar -tzf "$archive" > "$RUNNER_TEMP/entries"
           grep -Fx 'snimzo-ffmpeg-9.1/sources/ffmpeg/configure' "$RUNNER_TEMP/entries"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
