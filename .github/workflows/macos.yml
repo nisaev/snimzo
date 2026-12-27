@@ -2,6 +2,11 @@ name: Build macOS packages
 
 on:
   workflow_dispatch:
+    inputs:
+      cross_compile_arm64:
+        description: Build Apple Silicon on Intel when native hosts are unavailable
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +28,7 @@ jobs:
           - runner: macos-26-intel
             arch: x86_64
             triple: x86_64-apple-darwin
-          - runner: macos-26
+          - runner: ${{ inputs.cross_compile_arm64 && 'macos-26-intel' || 'macos-26' }}
             arch: arm64
             triple: aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
@@ -38,26 +43,37 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check native tools and fetch locked dependencies
+      - name: Check Apple build tools and fetch locked dependencies
         run: |
           set -euo pipefail
-          test "$(uname -m)" = "$ARCH"
           sw_vers
           xcodebuild -version
           echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
           rustc -vV
-          test "$(rustc -vV | awk '$1 == "host:" {print $2}')" = "$RUST_TRIPLE"
+          if [[ "$(uname -m)" = "$ARCH" ]]; then
+            test "$(rustc -vV | awk '$1 == "host:" {print $2}')" = "$RUST_TRIPLE"
+          else
+            test "$(uname -m)" = x86_64
+            test "$RUST_TRIPLE" = aarch64-apple-darwin
+            rustup target add "$RUST_TRIPLE"
+            echo 'CROSS_ARM=1' >> "$GITHUB_ENV"
+          fi
           cargo fmt --manifest-path unix/Cargo.toml --all -- --check
           cargo fetch --manifest-path unix/Cargo.toml --locked --target "$RUST_TRIPLE"
           echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
 
       - name: Run tests with synthetic inputs
+        if: env.CROSS_ARM != '1'
         run: cargo test --manifest-path unix/Cargo.toml --frozen
 
-      - name: Build and ad hoc sign the native app
+      - name: Compile the Apple Silicon tests without executing ARM code on Intel
+        if: env.CROSS_ARM == '1'
+        run: cargo test --manifest-path unix/Cargo.toml --frozen --target "$RUST_TRIPLE" --no-run
+
+      - name: Build and ad hoc sign the app
         run: |
-          bash packaging/macos/build.sh native
+          bash packaging/macos/build.sh "$ARCH"
           git diff --exit-code -- unix/Cargo.toml unix/Cargo.lock
 
       - &verify
@@ -94,9 +110,11 @@ jobs:
           otool -L "$exe"
           codesign --verify --strict --all-architectures --verbose=2 "$app"
           codesign -dv --verbose=4 "$app" 2>&1 | grep '^Signature=adhoc'
-          test "$("$exe" --version)" = "Snimzo $version"
-          usage=$("$exe" --help)
-          [[ "$usage" == *--region* && "$usage" == *--full* && "$usage" != *--video* ]]
+          if [[ "$ARCH" == universal || "$ARCH" == "$(uname -m)" ]]; then
+            test "$("$exe" --version)" = "Snimzo $version"
+            usage=$("$exe" --help)
+            [[ "$usage" == *--region* && "$usage" == *--full* && "$usage" != *--video* ]]
+          fi
           sha=$(shasum -a 256 "$archive" | awk '{print $1}')
           echo "$sha  ${archive##*/}"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"

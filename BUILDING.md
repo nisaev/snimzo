@@ -49,7 +49,7 @@ cargo test --manifest-path unix/Cargo.toml --locked
 bash packaging/macos/build.sh
 ```
 
-By default the script targets the current Mac. Use `arm64` or `x86_64` for one architecture, or `--universal` with both `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets installed. It creates `dist/macos/Snimzo.app` and a ZIP, applies an ad hoc local signature and verifies the unpacked app. Distribution with Apple Developer ID and notarization is a separate step. The [macOS workflow](.github/workflows/macos.yml) builds and tests both native architectures, combines the two executables with lipo, signs the universal app and checks each unpacked ZIP. Permission prompts and the live capture UI require a real desktop session.
+By default the script targets the current Mac. Use `arm64` or `x86_64` for one architecture, or `--universal` with both `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets installed. It creates `dist/macos/Snimzo.app` and a ZIP, applies an ad hoc local signature and verifies the unpacked app. Distribution with Apple Developer ID and notarization is a separate step. The [macOS workflow](.github/workflows/macos.yml) builds and tests both native architectures, combines the two executables with lipo, signs the universal app and checks each unpacked ZIP. If an Apple Silicon runner is unavailable, choose `cross_compile_arm64` to build both packages on Intel with the official Apple Silicon Rust standard library. That mode compiles the arm64 test executable and verifies its architecture and signature. It runs only the Intel tests. Permission prompts and the live capture UI require a real desktop session.
 
 ## Maintenance
 
