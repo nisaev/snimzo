@@ -7,11 +7,6 @@ on:
         description: Optional previous FFmpeg run ID to rebuild from the reviewed source bundle
         required: false
         type: string
-  push:
-    branches: [build/windows-offline]
-    paths:
-      - packaging/windows/ffmpeg/**
-      - .github/workflows/ffmpeg.yml
 
 permissions:
   contents: read
@@ -28,7 +23,7 @@ jobs:
       contents: read
       actions: read
     env:
-      SOURCE_RUN: ${{ inputs.source_run || '52079966810' }}
+      SOURCE_RUN: ${{ inputs.source_run }}
       SOURCE_SHA256: fc3caf35bc9de63c64b7f145543ec1ddd1d93d5b6407d639e8613f74159186aa
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -26,7 +26,9 @@ The [complete source archive](https://github.com/nisaev/snimzo/releases/download
 
 The optional recording tests use synthetic images and audio. They need a matched, verified FFmpeg and ffprobe beside the test executable or the supported Gyan 9.1 Full WinGet installation. Run `cargo test --frozen --release -- video::encoder::tests:: --ignored --test-threads=1 --nocapture`. The separate tray test briefly registers real shortcuts. Exit Snimzo before running that test.
 
-The [FFmpeg workflow](.github/workflows/ffmpeg.yml) compiles from the very archive that accompanies the release. The [Windows workflow](.github/workflows/windows.yml) consumes its reviewed build artifacts, runs the recording tests and verifies the installer. Both use temporary runners. The published installer has no runtime dependency on GitHub.
+The [FFmpeg workflow](.github/workflows/ffmpeg.yml) compiles from the archive that accompanies the release. Leave `source_run` empty to export fresh copies of the locked sources. To verify a second build, supply a run ID while its `ffmpeg-sources` artifact is available. The workflow checks the reviewed archive digest before extracting anything. When changing source inputs, review the new archive and update `SOURCE_SHA256` in both workflows.
+
+The [Windows workflow](.github/workflows/windows.yml) takes the reviewed FFmpeg run ID as `ffmpeg_run`. It rechecks the files, runs the recording tests and verifies the installer on a temporary runner. The published installer has no runtime dependency on GitHub.
 
 ## Linux
 
@@ -50,6 +52,12 @@ bash packaging/macos/build.sh
 ```
 
 By default the script targets the current Mac. Use `arm64` or `x86_64` for one architecture, or `--universal` with both `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets installed. It creates `dist/macos/Snimzo.app` and a ZIP, applies an ad hoc local signature and verifies the unpacked app. Distribution with Apple Developer ID and notarization is a separate step. The [macOS workflow](.github/workflows/macos.yml) builds and tests both native architectures, combines the two executables with lipo, signs the universal app and checks each unpacked ZIP. If an Apple Silicon runner is unavailable, choose `cross_compile_arm64` to build both packages on Intel with the official Apple Silicon Rust standard library. That mode compiles the arm64 test executable and verifies its architecture and signature. It runs only the Intel tests. Permission prompts and the live capture UI require a real desktop session.
+
+## Staging a release
+
+All workflows start manually. Review the successful Windows and macOS results and check that their build inputs match the release commit. Prepare a draft for the version tag and attach the two Linux packages and `SHA256SUMS.txt`. The manifest must include all eight file hashes, each in lowercase followed by two spaces, the basename and a line feed.
+
+The repository owner can run [Attach verified desktop packages to a draft](.github/workflows/stage-release.yml) from `main`. Supply the numeric draft ID, the reviewed SHA-256 of the manifest and the Windows and macOS run IDs. This job checks the six remaining files against that manifest and uploads them without running the packages. Existing files must match. The draft stays private until you verify all nine assets and publish it.
 
 ## Maintenance
 

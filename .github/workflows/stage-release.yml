@@ -1,0 +1,126 @@
+name: Attach verified desktop packages to a draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Numeric ID of an existing draft with SHA256SUMS.txt
+        required: true
+        type: string
+      checksums_sha256:
+        description: Reviewed SHA-256 of SHA256SUMS.txt
+        required: true
+        type: string
+      windows_run:
+        description: Successful Windows setup run ID
+        required: true
+        type: string
+      macos_run:
+        description: Successful macOS packages run ID
+        required: true
+        type: string
+
+# This manual workflow neither builds code nor publishes a release.
+# Do not check out or execute any downloaded file in this job.
+permissions: {}
+
+jobs:
+  attach:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      DRAFT: ${{ inputs.draft_id }}
+      SUMS: ${{ inputs.checksums_sha256 }}
+      WIN: ${{ inputs.windows_run }}
+      MAC: ${{ inputs.macos_run }}
+    steps:
+      - name: Require this repository, successful runs and an exact checksum manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $DRAFT =~ ^[0-9]+$ && $WIN =~ ^[0-9]+$ && $MAC =~ ^[0-9]+$ && $SUMS =~ ^[a-f0-9]{64}$ ]]
+          api="repos/$GITHUB_REPOSITORY"
+          for entry in "windows:$WIN" "macos:$MAC"; do
+            run=$(gh api "$api/actions/runs/${entry#*:}")
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg path ".github/workflows/${entry%:*}.yml" '
+              .head_repository.full_name == $repo and .repository.full_name == $repo and
+              .path == $path and .conclusion == "success" and .status == "completed" and
+              (.event == "push" or .event == "workflow_dispatch")
+            ' <<< "$run" >/dev/null
+          done
+          draft=$(gh api "$api/releases/$DRAFT")
+          jq -e '.draft == true' <<< "$draft" >/dev/null
+          tag=$(jq -r '.tag_name' <<< "$draft")
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+          asset=$(jq -er --arg digest "sha256:$SUMS" '.assets[] |
+            select(.name == "SHA256SUMS.txt" and .digest == $digest and .size < 8192) | .id' <<< "$draft")
+          [[ $asset =~ ^[0-9]+$ ]]
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$asset" > "$RUNNER_TEMP/SHA256SUMS.txt"
+          echo "$SUMS  $RUNNER_TEMP/SHA256SUMS.txt" | sha256sum --strict -c -
+      - name: Receive the installer, portable executable and encoder source
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.windows_run }}
+          name: windows-release
+          digest-mismatch: error
+          path: windows
+      - name: Receive the original signed Mac ZIPs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.macos_run }}
+          pattern: Snimzo-*-macOS-*.zip
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+          path: macos
+      - name: Attach only approved files, without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases/$DRAFT"
+          files=(
+            windows/Snimzo-FFmpeg-9.1-sources.tar.gz
+            "windows/Snimzo-Setup-$VERSION-x64.exe"
+            windows/snimzo.exe
+            "macos/Snimzo-$VERSION-macOS-arm64.zip"
+            "macos/Snimzo-$VERSION-macOS-x86_64.zip"
+            "macos/Snimzo-$VERSION-macOS-universal.zip"
+          )
+          # Verify the full set before uploading the first byte.
+          for file in "${files[@]}"; do
+            name=${file##*/}
+            [[ -f $file && ! -L $file && $(realpath -e "$file") == "$GITHUB_WORKSPACE/$file" ]]
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            grep -Fx "$sha  $name" "$RUNNER_TEMP/SHA256SUMS.txt"
+          done
+          for file in "${files[@]}"; do
+            name=${file##*/}
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            draft=$(gh api "$api")
+            jq -e --arg tag "v$VERSION" '.draft == true and .tag_name == $tag' <<< "$draft" >/dev/null
+            existing=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest' <<< "$draft")
+            if [[ -n $existing ]]; then
+              test "$existing" = "sha256:$sha"
+              continue
+            fi
+            case "$file" in
+              *.zip) type=application/zip ;;
+              *.gz) type=application/gzip ;;
+              *) type=application/octet-stream ;;
+            esac
+            curl --fail-with-body --proto '=https' -sS -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: $type" \
+              --data-binary "@$file" "https://uploads.github.com/$api/assets?name=$name" \
+              | jq -e --arg digest "sha256:$sha" --arg name "$name" \
+                  '.state == "uploaded" and .digest == $digest and .name == $name' >/dev/null
+            echo "Verified $name"
+          done

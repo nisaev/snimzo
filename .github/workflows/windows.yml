@@ -7,12 +7,6 @@ on:
         description: Successful FFmpeg workflow run in this repository
         required: true
         type: string
-  push:
-    branches: [build/windows-offline]
-    paths:
-      - .github/workflows/windows.yml
-      - packaging/windows/*.ps1
-      - src/ffmpeg_assets.rs
 
 permissions:
   contents: read
@@ -26,7 +20,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: "1.101.0"
       CARGO_BUILD_JOBS: "4"
-      FFMPEG_RUN: ${{ inputs.ffmpeg_run || '52079966810' }}
+      FFMPEG_RUN: ${{ inputs.ffmpeg_run }}
       SOURCE_SHA256: fc3caf35bc9de63c64b7f145543ec1ddd1d93d5b6407d639e8613f74159186aa
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
