@@ -1,0 +1,8 @@
+ffmpeg 97bfcd7fe358ea076d7a52b2dcd623df140bcfb6 https://github.com/FFmpeg/FFmpeg
+svtav1 997cac9ccb55ca91e763019df61d89e5981a490e https://github.com/AOMediaCodec/SVT-AV1
+aom e0998479b3383b3e7f1cc62b5d8d44594e99287e https://aomedia.googlesource.com/aom
+x264 0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee https://code.videolan.org/videolan/x264
+x265 39debe9af6a462ca1c6bd091cb58e05c08af96f8 https://github.com/Multicorewareinc/x265
+onevpl ec718e8ede859f16d29c3cdeba3a3025031bc83d https://github.com/intel/libvpl
+ffnvcodec f2053071ea93137255b6dcf42e9b4c9e0965a44e https://github.com/FFmpeg/nv-codec-headers
+amf 57ee0cfb0e1a08d9041f77435653794c1b012be0 https://github.com/GPUOpen-LibrariesAndSDKs/AMF

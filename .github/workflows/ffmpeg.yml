@@ -1,0 +1,106 @@
+name: Build the Windows FFmpeg package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/windows-offline]
+    paths:
+      - packaging/windows/ffmpeg/**
+      - .github/workflows/ffmpeg.yml
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export pinned sources and publish their build recipe
+        run: |
+          set -euo pipefail
+          cd packaging/windows/ffmpeg
+          for script in *.sh; do bash -n "$script"; done
+          bash fetch.sh
+          tar -tzf Snimzo-FFmpeg-9.1-sources.tar.gz > "$RUNNER_TEMP/entries"
+          grep -Fx 'snimzo-ffmpeg-9.1/sources/ffmpeg/configure' "$RUNNER_TEMP/entries"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-sources
+          path: packaging/windows/ffmpeg/Snimzo-FFmpeg-9.1-sources.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  libraries:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [av1, aom, x264, x265, hardware]
+    env:
+      COMPONENT: ${{ matrix.component }}
+    steps:
+      - &sources
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-sources
+          digest-mismatch: error
+      - &unpack
+        name: Verify the source bundle and provision a cross-compiler
+        run: |
+          set -euo pipefail
+          tar -xzf Snimzo-FFmpeg-9.1-sources.tar.gz
+          cd snimzo-ffmpeg-9.1
+          sha256sum --quiet -c SOURCE-SHA256SUMS
+          bash install-tools.sh
+      - name: Build a static component
+        run: |
+          set -euo pipefail
+          cd snimzo-ffmpeg-9.1
+          bash build.sh "$COMPONENT"
+          tar -czf "../$COMPONENT.tar.gz" prefix
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: component-${{ matrix.component }}
+          path: ${{ matrix.component }}.tar.gz
+          retention-days: 2
+          if-no-files-found: error
+          compression-level: 0
+
+  link:
+    needs: libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *sources
+      - *unpack
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: component-*
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Verify codec support, link FFmpeg and collect notices
+        run: |
+          set -euo pipefail
+          cd snimzo-ffmpeg-9.1
+          for part in av1 aom x264 x265 hardware; do
+            tar -xzf "../$part.tar.gz"
+          done
+          bash build.sh link
+          wc -c dist/{bin/ffmpeg.exe,ffprobe.exe,LICENSE,README.txt}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-tools
+          path: snimzo-ffmpeg-9.1/dist/
+          retention-days: 7
+          if-no-files-found: error
