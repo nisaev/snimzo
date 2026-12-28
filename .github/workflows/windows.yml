@@ -67,7 +67,7 @@ jobs:
             $checksum=(Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant()
             Write-Output "RELEASE $($_.Name) $($_.Length) $checksum"
           }
-      - name: Check a clean per-user installation on a disposable desktop
+      - name: Check the upgrade from the first updater-enabled release on a disposable desktop
         if: runner.environment == 'github-hosted'
         shell: pwsh
         timeout-minutes: 3
@@ -84,10 +84,14 @@ jobs:
           $app = Get-Item -LiteralPath 'dist/snimzo.exe'
           $version = $app.VersionInfo.FileVersion
           $setup = Get-Item -LiteralPath "dist/Snimzo-Setup-$version-x64.exe"
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList '--install-confirmed' -WindowStyle Hidden -PassThru
+          # Use a real installed 0.3.3 tray as the baseline. This file stays
+          # outside dist and is never published with the new release.
+          $baseline = Join-Path $env:RUNNER_TEMP 'Snimzo-Setup-0.3.3-x64.exe'
+          Invoke-WebRequest -Uri 'https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe' -OutFile $baseline -TimeoutSec 60
+          if ((Get-FileHash -LiteralPath $baseline).Hash -ine 'eaa7cb154d0f6ce44c82677630414da1aa70a07217ef59733588b97756e24ee8') { throw 'Incorrect baseline installer' }
+          $p = Start-Process -FilePath $baseline -ArgumentList '--install-confirmed' -WindowStyle Hidden -PassThru
           if (!$p.WaitForExit(60000) -or $p.ExitCode -ne 0) { throw 'The installer did not confirm tray startup' }
           $files = @{
-            'snimzo.exe' = $app.FullName
             'ffmpeg.exe' = 'encoder/bin/ffmpeg.exe'
             'FFmpeg-LICENSE.txt' = 'encoder/LICENSE'
             'FFmpeg-README.txt' = 'encoder/README.txt'
@@ -97,8 +101,11 @@ jobs:
               throw "Invalid installed file $($item.Key)"
             }
           }
+          $installed = Join-Path $dir 'snimzo.exe'
+          if ((Get-FileHash -LiteralPath $installed).Hash -ine '3ac609d12aec05c6b142913da56669c2cb22acc648f642f72794d68bcba114eb') { throw 'Incorrect baseline app' }
+          $files['snimzo.exe'] = $app.FullName
           $record = Get-ItemProperty -LiteralPath $key
-          if ($record.DisplayVersion -cne $version -or !(Test-Path -LiteralPath $record.SnimzoShortcutPath)) { throw 'Registration was not installed' }
+          if ($record.DisplayVersion -cne '0.3.3' -or !(Test-Path -LiteralPath $record.SnimzoShortcutPath)) { throw 'Registration was not installed' }
           $autorun = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Snimzo
           if ($autorun -ine ('"' + (Join-Path $dir 'snimzo.exe') + '"')) { throw 'Unexpected sign-in entry' }
           if ((Get-ItemPropertyValue 'HKCU:\Control Panel\Keyboard' -Name PrintScreenKeyForSnippingEnabled) -ne 0) { throw 'Unexpected Print Screen preference' }
@@ -148,6 +155,12 @@ jobs:
             if ((Get-FileHash -LiteralPath (Join-Path $dir $item.Key)).Hash -cne (Get-FileHash -LiteralPath $item.Value).Hash) { throw "Invalid updated file $($item.Key)" }
           }
           if (((Get-ItemPropertyValue $profile -Name PreferencesV1) -join ',') -cne ($prefs -join ',')) { throw 'Settings changed' }
+          $updated = Get-ItemProperty -LiteralPath $key
+          if ($updated.DisplayVersion -cne $version -or (Get-Item -LiteralPath $installed).VersionInfo.FileVersion -cne $version) { throw 'Installed version mismatch' }
+          if (!(Test-Path -LiteralPath $updated.SnimzoShortcutPath) -or $updated.SnimzoShortcutPath -ine $record.SnimzoShortcutPath) { throw 'Shortcut missing or changed' }
+          if ((Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Snimzo) -ine $autorun) { throw 'Sign-in entry changed' }
+          if ((Get-ItemPropertyValue 'HKCU:\Control Panel\Keyboard' -Name PrintScreenKeyForSnippingEnabled) -ne 0 -or ($updated.SnimzoPreviousPrintScreen -join ',') -cne ($record.SnimzoPreviousPrintScreen -join ',')) { throw 'Print Screen preferences changed' }
+          Write-Output "Verified Windows upgrade from 0.3.3 to $version with the original shortcut, sign-in entry and Print Screen preferences."
           for ($i=0; $i -lt 30 -and (Test-Path -LiteralPath $staged); $i++) { Start-Sleep -Milliseconds 500 }
           if (Test-Path -LiteralPath $staged) { throw 'Verified installer was not cleaned up' }
           Write-Output 'Update handoff, tray restart, file hashes, saved opt-out and cleanup passed.'

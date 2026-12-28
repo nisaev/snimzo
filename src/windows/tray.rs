@@ -379,11 +379,12 @@ impl Mode {
 
     fn tooltip(self, keys: Hotkeys, click: TrayClick) -> String {
         let (_, action) = self.activation(click);
+        let version = crate::brand::VERSION;
         match self {
             Self::Recording { stop_key } => {
                 let mut tip = trf!(
-                    "Snimzo · Идёт запись…\nЛевый щелчок — {action}",
-                    "Snimzo · Recording…\nLeft-click to {action}"
+                    "Snimzo {version} · Идёт запись…\nЛевый щелчок — {action}",
+                    "Snimzo {version} · Recording…\nLeft-click to {action}"
                 );
                 if stop_key {
                     tip.push_str(tr!("\nГорячая клавиша — Ctrl+Shift+F11", "\nShortcut — Ctrl+Shift+F11"));
@@ -391,12 +392,12 @@ impl Mode {
                 tip
             }
             Self::Idle if keys.complete() => trf!(
-                "Snimzo\nЛевый щелчок — {action}\nОбласть — Print Screen\nВесь экран — Ctrl+Print Screen",
-                "Snimzo\nLeft-click to {action}\nRegion — Print Screen\nFull screen — Ctrl+Print Screen"
+                "Snimzo {version}\nЛевый щелчок — {action}\nОбласть — Print Screen\nВесь экран — Ctrl+Print Screen",
+                "Snimzo {version}\nLeft-click to {action}\nRegion — Print Screen\nFull screen — Ctrl+Print Screen"
             ),
             Self::Idle => trf!(
-                "Snimzo · Конфликт клавиш\n{}\nЛевый щелчок — {action}\nПравый щелчок — меню",
-                "Snimzo · Shortcut conflict\n{}\nLeft-click to {action}\nRight-click for the menu",
+                "Snimzo {version} · Конфликт клавиш\n{}\nЛевый щелчок — {action}\nПравый щелчок — меню",
+                "Snimzo {version} · Keys in use\n{}\nLeft-click to {action}\nRight-click for menu",
                 keys.missing()
             ),
         }
@@ -1276,6 +1277,7 @@ mod tests {
     #[test]
     fn tray_activation_and_tooltip_follow_preferences_until_recording_starts() {
         assert_eq!(TrayClick::default(), TrayClick::Region);
+        let title = format!("Snimzo {}", crate::brand::VERSION);
         for (click, expected, ru, en) in [
             (
                 TrayClick::Region,
@@ -1305,7 +1307,7 @@ mod tests {
                 for region in [false, true] {
                     for full in [false, true] {
                         let tip = Mode::Idle.tooltip(Hotkeys { region, full }, click);
-                        assert!(tip.starts_with("Snimzo"));
+                        assert!(tip.starts_with(&title));
                         assert!(tip.contains(description));
                         assert!(tip.encode_utf16().count() < 128);
                     }
@@ -1314,7 +1316,8 @@ mod tests {
                     let mode = Mode::Recording { stop_key };
                     assert_eq!(mode.activation(click).0, Event::Stop);
                     let tip = mode.tooltip(Hotkeys::default(), click);
-                    assert!(tip.starts_with("Snimzo"));
+                    assert!(tip.starts_with(&title));
+                    assert!(tip.encode_utf16().count() < 128);
                     assert!(tip.contains(stop));
                     assert!(!tip.contains(description));
                 }

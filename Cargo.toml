@@ -1,6 +1,6 @@
 [package]
 name = "snimzo"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 publish = false
 description = "Snimzo — screenshots, annotations and screen recording by DD"

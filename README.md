@@ -6,7 +6,7 @@
   Capture a region, mark it up and copy it. Record the same region when a still image falls short.
 </p>
 <p align="center">
-  <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe"><b>Windows offline setup</b></a> ·
+  <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.4/Snimzo-Setup-0.3.4-x64.exe"><b>Windows offline setup</b></a> ·
   <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-universal.zip"><b>Download for Mac</b></a> ·
   <a href="https://github.com/nisaev/snimzo/releases">All downloads</a> ·
   <a href="BUILDING.md">Build from source</a> ·
@@ -17,21 +17,23 @@ Snimzo is a lightweight screenshot editor and screen recorder by [DD](https://gi
 
 ## Get Snimzo
 
-**Windows 0.3.3** keeps recording when an audio device disconnects. Each source reconnects independently. The installed app can also check GitHub for updates. The macOS and Linux previews remain at **0.3.1**.
+**Windows 0.3.4** shows the running version when you hover over the tray icon. The macOS and Linux previews remain at **0.3.1**.
 
 | Platform | Download | What to expect |
 | --- | --- | --- |
-| Windows 10 and 11 x64 | [Offline setup](https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe) | Includes FFmpeg for local recording, the tray app, shortcuts and editor |
-| Windows x64 | [Portable app](https://github.com/nisaev/snimzo/releases/download/v0.3.3/snimzo.exe) | Run directly without changing startup or Windows shortcut settings |
+| Windows 10 and 11 x64 | [Offline setup](https://github.com/nisaev/snimzo/releases/download/v0.3.4/Snimzo-Setup-0.3.4-x64.exe) | Includes FFmpeg for local recording, the tray app, shortcuts and editor |
+| Windows x64 | [Portable app](https://github.com/nisaev/snimzo/releases/download/v0.3.4/snimzo.exe) | Run directly without changing startup or Windows shortcut settings |
 | Debian 13 amd64 | [Debian package](https://github.com/nisaev/snimzo/releases/download/v0.3.1/snimzo_0.3.1_amd64.deb) | Linux preview with launcher, X11 capture, Wayland portal and optional X11 recording |
 | Linux x86-64 | [Portable archive](https://github.com/nisaev/snimzo/releases/download/v0.3.1/snimzo-0.3.1-linux-amd64.tar.gz) | Same preview, requires glibc 2.41 or newer and compatible desktop libraries |
 | macOS 12+ | [Universal ZIP](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-universal.zip) · [Apple Silicon](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-arm64.zip) · [Intel](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-x86_64.zip) | Preview with main-display screenshots, cropping and annotation. Ad hoc signed, without Apple notarization |
 
-Verify downloads using the [Windows 0.3.3 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.3/SHA256SUMS.txt) or the [macOS and Linux 0.3.1 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.1/SHA256SUMS.txt). The Windows binaries are unsigned.
+Verify downloads using the [Windows 0.3.4 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.4/SHA256SUMS.txt) or the [macOS and Linux 0.3.1 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.1/SHA256SUMS.txt). The Windows binaries are unsigned.
 
 ### Windows setup
 
-From 0.3.2 or earlier, finish any recording, close the editor and exit Snimzo from the tray. Download **[Snimzo-Setup-0.3.3-x64.exe](https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe)**, run it and confirm the installation. That single file works on a disconnected PC. It includes a verified FFmpeg 9.1 executable, the component licenses and the build information. No codec pack or extra installer is needed.
+**Updating from 0.3.3** — Close any open Snimzo windows after finishing your recording. Right-click the tray icon and choose **Check for updates**. Select **OK** to download and install 0.3.4. Once Snimzo restarts, hover over the tray icon to confirm the new version.
+
+From 0.3.2 or earlier, finish any recording, close the editor and exit Snimzo from the tray. Download **[Snimzo-Setup-0.3.4-x64.exe](https://github.com/nisaev/snimzo/releases/download/v0.3.4/Snimzo-Setup-0.3.4-x64.exe)**, run it and confirm the installation. That single file works on a disconnected PC. It includes a verified FFmpeg 9.1 executable, the component licenses and the build information. No codec pack or extra installer is needed.
 
 Setup installs in `%LOCALAPPDATA%\Programs\Snimzo`, adds a Start menu shortcut, starts Snimzo at sign-in and assigns Print Screen to Snimzo for your account. If another app owns a shortcut, free it there. Snimzo retries automatically. Windows may require signing out and back in. Uninstallation restores the previous Print Screen preference if it is still under Snimzo's control, and keeps your captures.
 
