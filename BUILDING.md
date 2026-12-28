@@ -1,6 +1,6 @@
 # Building DD>Snimzo
 
-Use a local Rust toolchain. Version 0.3.1 was built with Rust 1.101.0. GPUI 0.2.2 is the only direct Cargo dependency. The root manifest targets Windows. The separate Unix manifest points at the same Rust sources and selects GPUI features for Linux and macOS. Keep each lockfile with its own manifest. You can build locally or run the manual Windows and Mac workflows on GitHub.
+Use a local Rust toolchain. The Windows 0.3.2 build uses Rust 1.101.0. Linux and macOS remain at 0.3.1. GPUI 0.2.2 is the only direct Cargo dependency. The root manifest targets Windows. The separate Unix manifest points at the same Rust sources and selects GPUI features for Linux and macOS. Keep each lockfile with its own manifest. You can build locally or run the manual Windows and Mac workflows on GitHub.
 
 ## Windows
 
@@ -11,18 +11,18 @@ cargo fetch --locked --target x86_64-pc-windows-msvc
 .\packaging\windows\build.ps1 -Test
 ```
 
-This produces the portable `target\release\snimzo.exe` and `target\pack.exe`. To package a full installer with the same encoder as the release, use the [official setup](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-Setup-0.3.1-x64.exe) as data. Check it against [SHA256SUMS.txt](https://github.com/nisaev/snimzo/releases/download/v0.3.1/SHA256SUMS.txt) first. Use a new directory for the export.
+This produces the portable `target\release\snimzo.exe` and `target\pack.exe`. To package a full installer with the same encoder as the release, use the [official setup](https://github.com/nisaev/snimzo/releases/download/v0.3.2/Snimzo-Setup-0.3.2-x64.exe) as data. Check it against [SHA256SUMS.txt](https://github.com/nisaev/snimzo/releases/download/v0.3.2/SHA256SUMS.txt) first. Use a new directory for the export.
 
 ```powershell
-.\target\pack.exe export-encoder .\Snimzo-Setup-0.3.1-x64.exe .\target\encoder
+.\target\pack.exe export-encoder .\Snimzo-Setup-0.3.2-x64.exe .\target\encoder
 .\packaging\windows\build.ps1 -FFmpegRoot .\target\encoder
 ```
 
-The packer never launches the supplied executable. It checks the fixed file sizes and SHA-256 digests before exporting only `bin/ffmpeg.exe`, `LICENSE` and `README.txt`. The build also accepts this directory via `SNIMZO_FFMPEG_ROOT`. The result is a single `dist\Snimzo-Setup-0.3.1-x64.exe`. The packer refuses to overwrite an existing output. It compresses the three files using Windows LZMS and runs the installer decoder to compare all four files byte for byte. The decoder uses fixed names and per-file limits.
+The packer never launches the supplied executable. It checks the fixed file sizes and SHA-256 digests before exporting only `bin/ffmpeg.exe`, `LICENSE` and `README.txt`. The build also accepts this directory via `SNIMZO_FFMPEG_ROOT`. The result is a single `dist\Snimzo-Setup-0.3.2-x64.exe`. The packer refuses to overwrite an existing output. It compresses the three files using Windows LZMS and runs the installer decoder to compare all four files byte for byte. The decoder uses fixed names and per-file limits.
 
 ### Building FFmpeg and verifying recording
 
-The [complete source archive](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-FFmpeg-9.1-sources.tar.gz) and [build recipe](packaging/windows/ffmpeg/README.md) cover the included FFmpeg executable. Changes to compilers or inputs can change binary hashes. Review the outputs and update [the encoder pins](src/ffmpeg_assets.rs) before rebuilding both Snimzo and the packer. Never accept pins supplied by the installer itself. Follow the [distribution terms](THIRD_PARTY_NOTICES.md#ffmpeg).
+The [complete source archive](https://github.com/nisaev/snimzo/releases/download/v0.3.2/Snimzo-FFmpeg-9.1-sources.tar.gz) and [build recipe](packaging/windows/ffmpeg/README.md) cover the included FFmpeg executable. Changes to compilers or inputs can change binary hashes. Review the outputs and update [the encoder pins](src/ffmpeg_assets.rs) before rebuilding both Snimzo and the packer. Never accept pins supplied by the installer itself. Follow the [distribution terms](THIRD_PARTY_NOTICES.md#ffmpeg).
 
 The optional recording tests use synthetic images and audio. They need a matched, verified FFmpeg and ffprobe beside the test executable or the supported Gyan 9.1 Full WinGet installation. Run `cargo test --frozen --release -- video::encoder::tests:: --ignored --test-threads=1 --nocapture`. The separate tray test briefly registers real shortcuts. Exit Snimzo before running that test.
 
@@ -55,9 +55,11 @@ By default the script targets the current Mac. Use `arm64` or `x86_64` for one a
 
 ## Staging a release
 
-All workflows start manually. Review the successful Windows and macOS results and check that their build inputs match the release commit. Prepare a draft for the version tag and attach the two Linux packages and `SHA256SUMS.txt`. The manifest must include all eight file hashes, each in lowercase followed by two spaces, the basename and a line feed.
+All workflows start manually. For a Windows-only release, review the successful Windows run and confirm that the build inputs match the release commit. Keep the Unix version and previous download links unchanged. Prepare a draft for the Windows version tag. Attach `SHA256SUMS.txt` listing the offline installer, portable app and FFmpeg source archive. Use one lowercase digest per line followed by two spaces, the basename and a line feed.
 
-The repository owner can run [Attach verified desktop packages to a draft](.github/workflows/stage-release.yml) from `main`. Supply the numeric draft ID, the reviewed SHA-256 of the manifest and the Windows and macOS run IDs. This job checks the six remaining files against that manifest and uploads them without running the packages. Existing files must match. The draft stays private until you verify all nine assets and publish it.
+Run [Attach verified desktop packages to a draft](.github/workflows/stage-release.yml) as the repository owner on `main`. Supply the numeric draft ID, the reviewed SHA-256 of the manifest and the Windows run ID. Leave `macos_run` empty. The job checks the three files against the manifest and uploads them without running them. Existing files must match. Verify all four assets before publishing.
+
+For a coordinated desktop release, include the macOS and Linux hashes in the same manifest, attach the two Linux packages separately and supply the matching macOS run ID. Never reuse an earlier platform's binaries under a new version number.
 
 ## Maintenance
 

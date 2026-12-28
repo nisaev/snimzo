@@ -16,8 +16,8 @@ on:
         required: true
         type: string
       macos_run:
-        description: Successful macOS packages run ID
-        required: true
+        description: Leave empty for a Windows-only release
+        required: false
         type: string
 
 # This manual workflow neither builds code nor publishes a release.
@@ -43,9 +43,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ $DRAFT =~ ^[0-9]+$ && $WIN =~ ^[0-9]+$ && $MAC =~ ^[0-9]+$ && $SUMS =~ ^[a-f0-9]{64}$ ]]
+          [[ $DRAFT =~ ^[0-9]+$ && $WIN =~ ^[0-9]+$ && $SUMS =~ ^[a-f0-9]{64}$ ]]
           api="repos/$GITHUB_REPOSITORY"
-          for entry in "windows:$WIN" "macos:$MAC"; do
+          builds=("windows:$WIN")
+          if [[ -n $MAC ]]; then
+            [[ $MAC =~ ^[0-9]+$ ]]
+            builds+=("macos:$MAC")
+          fi
+          for entry in "${builds[@]}"; do
             run=$(gh api "$api/actions/runs/${entry#*:}")
             jq -e --arg repo "$GITHUB_REPOSITORY" --arg path ".github/workflows/${entry%:*}.yml" '
               .head_repository.full_name == $repo and .repository.full_name == $repo and
@@ -72,6 +77,7 @@ jobs:
           digest-mismatch: error
           path: windows
       - name: Receive the original signed Mac ZIPs
+        if: inputs.macos_run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
@@ -91,10 +97,14 @@ jobs:
             windows/Snimzo-FFmpeg-9.1-sources.tar.gz
             "windows/Snimzo-Setup-$VERSION-x64.exe"
             windows/snimzo.exe
-            "macos/Snimzo-$VERSION-macOS-arm64.zip"
-            "macos/Snimzo-$VERSION-macOS-x86_64.zip"
-            "macos/Snimzo-$VERSION-macOS-universal.zip"
           )
+          if [[ -n $MAC ]]; then
+            files+=(
+              "macos/Snimzo-$VERSION-macOS-arm64.zip"
+              "macos/Snimzo-$VERSION-macOS-x86_64.zip"
+              "macos/Snimzo-$VERSION-macOS-universal.zip"
+            )
+          fi
           # Verify the full set before uploading the first byte.
           for file in "${files[@]}"; do
             name=${file##*/}
