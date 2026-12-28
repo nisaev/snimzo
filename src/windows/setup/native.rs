@@ -32,6 +32,7 @@ unsafe extern "system" {
     fn lstrlenW(value: *const u16) -> i32;
     fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
     fn WaitForSingleObject(handle: isize, timeout: u32) -> u32;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
 }
 
 #[link(name = "user32")]
@@ -78,6 +79,29 @@ fn check(status: i32, message: &str) -> SetupResult<()> {
 pub(super) fn dialog(title: &str, message: &str, flags: u32) -> bool {
     let title = wide(title);
     unsafe { MessageBoxW(0, wide(message).as_ptr(), title.as_ptr(), flags) == 1 }
+}
+
+/// Never terminate the resident or take its tray lock while it is exiting.
+pub(super) fn wait_for_exit(pid: u32) -> SetupResult<()> {
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const ERROR_INVALID_PARAMETER: u32 = 87;
+    let gone = unsafe {
+        let process = OpenProcess(SYNCHRONIZE, 0, pid);
+        if process == 0 {
+            GetLastError() == ERROR_INVALID_PARAMETER
+        } else {
+            let result = WaitForSingleObject(process, 30_000);
+            CloseHandle(process);
+            result == 0
+        }
+    };
+    gone.then_some(()).ok_or_else(|| {
+        tr!(
+            "Snimzo ещё работает. Повторите обновление позже.",
+            "Snimzo is still running. Try updating again later."
+        )
+        .into()
+    })
 }
 
 pub(super) fn keyboard_changed() {

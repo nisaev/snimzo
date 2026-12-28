@@ -1,7 +1,12 @@
 //! A single-thread, fixed-region video source. The encoder borrows the
 //! top-down BGRX DIB directly until the next frame, without a staging copy.
 use super::{io::BitmapInfo, window::Rect};
-use std::{ffi::c_void, mem::size_of, ptr, slice};
+use std::{
+    ffi::c_void,
+    mem::size_of,
+    ptr, slice,
+    time::{Duration, Instant},
+};
 
 fn bad_area() -> &'static str {
     tr!(
@@ -343,12 +348,40 @@ impl Surface {
 
 /// Open and consume on one recording thread with PerMonitorV2 enabled.
 pub struct Frames {
+    transfer: Transfer,
     surface: Surface,
     source: Screen,
     desktop: isize,
     initial: Vec<Display>,
     current: Vec<Display>,
     cursor: Option<Cursor>,
+}
+
+/// Skip partially written frames. Desktop checks never share this grace.
+#[derive(Default)]
+struct Transfer {
+    started: bool,
+    missing_since: Option<Instant>,
+}
+
+impl Transfer {
+    fn accept(&mut self, now: Instant, result: Result<(), String>) -> Result<bool, String> {
+        match result {
+            Ok(()) => {
+                self.started = true;
+                self.missing_since = None;
+                Ok(true)
+            }
+            Err(_)
+                if self.started
+                    && now.duration_since(*self.missing_since.get_or_insert(now))
+                        < Duration::from_secs(5) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
 }
 
 impl Frames {
@@ -367,6 +400,7 @@ impl Frames {
         let mut surface = Surface::new(source.0, area)?;
         surface.set_clip(&parts)?;
         Ok(Self {
+            transfer: Transfer::default(),
             surface,
             source,
             desktop,
@@ -391,15 +425,19 @@ impl Frames {
 
     /// Returns exactly width * height * 4 bytes, valid until the next call.
     /// The fourth byte is reserved and must be ignored by the encoder.
-    pub fn next(&mut self) -> Result<&[u8], String> {
+    pub fn next(&mut self) -> Result<Option<&[u8]>, String> {
         self.verify()?;
-        self.surface.capture(self.source.0)?;
+        let captured = self.surface.capture(self.source.0);
+        if !self.transfer.accept(Instant::now(), captured)? {
+            self.verify()?;
+            return Ok(None);
+        }
         if let Some(cursor) = &mut self.cursor {
             cursor.draw(&mut self.surface, CursorInfo::current());
         }
         // Discard the frame if the desktop changed during the transfer.
         self.verify()?;
-        Ok(self.surface.bytes())
+        Ok(Some(self.surface.bytes()))
     }
 }
 
@@ -580,6 +618,23 @@ impl Cursor {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn failed_transfers_skip_only_transient_gaps_after_a_real_first_frame() {
+        let mut transfer = Transfer::default();
+        let start = Instant::now();
+        let transient = || Err("transfer".to_string());
+        assert!(transfer.accept(start, transient()).is_err());
+        assert!(transfer.accept(start, Ok(())).unwrap());
+        assert!(!transfer.accept(start, transient()).unwrap());
+        let later = start + Duration::from_secs(4);
+        assert!(!transfer.accept(later, transient()).unwrap());
+        assert!(transfer.accept(later, Ok(())).unwrap());
+        assert!(!transfer.accept(later, transient()).unwrap());
+        assert!(transfer
+            .accept(later + Duration::from_secs(5), transient())
+            .is_err());
+    }
 
     fn display(handle: isize, x: i32, y: i32, w: u32, h: u32) -> Display {
         Display {

@@ -1,5 +1,5 @@
-//! Real-time producer and a bounded pipe writer. All GDI and WASAPI objects
-//! stay on the producer thread and are released before waiting for the encoder.
+//! Real-time producer and a bounded pipe writer. The producer owns GDI.
+//! Each optional WASAPI input is serviced independently of the video clock.
 use super::{encoder::Encoder, stream::Stream, Settings};
 use crate::windows::{audio::Mixer, frames::Frames, io, window::Rect};
 use std::{
@@ -303,6 +303,7 @@ fn produce(
 ) -> Result<(), String> {
     let start = Instant::now();
     let mut announce = Some(ready);
+    let mut spare = None;
     for index in 0u64.. {
         if stop.load(Ordering::Acquire) {
             return if index == 0 {
@@ -312,7 +313,10 @@ fn produce(
             };
         }
         let mut pixels = if clock.should_capture(index, start.elapsed())? {
-            pool.acquire()?
+            match spare.take() {
+                Some(buffer) => Some(buffer),
+                None => pool.acquire()?,
+            }
         } else {
             None
         };
@@ -324,7 +328,10 @@ fn produce(
                     Ok(())
                 };
             }
-            buffer.extend_from_slice(frames.next()?);
+            match frames.next()? {
+                Some(frame) => buffer.extend_from_slice(frame),
+                None => spare = pixels.take(),
+            }
         }
         if let Some(announce) = announce.take() {
             if stop.load(Ordering::Acquire) {
@@ -332,8 +339,8 @@ fn produce(
             }
             announce();
         }
-        // Drain available WASAPI packets frequently, even at low video FPS.
-        // After Stop only the in-memory mixer and the encoder can run.
+        // Collect ready audio without waiting for either device. Stop tells
+        // the input workers to close and flushes the bounded in-memory tail.
         let deadline = clock.deadline(index + 1);
         while !stop.load(Ordering::Acquire) {
             if let Some(mixer) = &mut output.audio {

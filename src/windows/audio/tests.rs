@@ -45,7 +45,7 @@ fn meter_releases_even_without_new_packets_and_independently_of_frame_rate() {
 fn disabled_sources_need_no_com_and_always_produce_exact_silence() {
     let stop = AtomicBool::new(false);
     let mut mixer = Mixer::open(false, false, Some("ignored"), &stop).unwrap();
-    assert!(mixer.session.is_none());
+    assert!(mixer.inputs.is_empty());
     let mut through = HOLD_BACK;
     for n in [0, 1, 800, 1600, 4800] {
         through += n as u64;
@@ -59,17 +59,8 @@ fn disabled_sources_need_no_com_and_always_produce_exact_silence() {
 }
 
 #[test]
-fn cancelled_setup_cannot_start_another_source() {
-    let stop = AtomicBool::new(false);
-    let mut activated = [false; 2];
-    let result = start_sources(&mut activated, &stop, |active| {
-        *active = true;
-        stop.store(true, Ordering::Release);
-        Ok(())
-    });
-    assert!(result.is_err());
-    assert_eq!(activated, [true, false]);
-    // Both flags deliberately remain disabled even for a cancelled open.
+fn cancelled_setup_cannot_start_a_mixer() {
+    let stop = AtomicBool::new(true);
     assert!(Mixer::open(false, false, None, &stop).is_err());
 }
 
@@ -253,35 +244,6 @@ fn backlog_discards_oldest_data_and_keeps_absolute_sync() {
 }
 
 #[test]
-fn delayed_capture_packets_keep_the_same_pts_and_both_endpoints_of_the_signal() {
-    for latency in [0, 2, 6, 11] {
-        let stop = AtomicBool::new(false);
-        let mut mixer = Mixer::open(false, false, None, &stop).unwrap();
-        mixer.tracks.push(Track::new(RATE));
-        let mut result = Vec::new();
-        for i in 0..100u64 {
-            let elapsed = (i + 1) * 480;
-            if i >= latency {
-                let frames = [[0.25, 0.5]; 480];
-                mixer.tracks[0].push(packet(&frames, i - latency), ORIGIN, elapsed as i64);
-            }
-            result.extend(mixer.block(elapsed).unwrap());
-            assert_eq!(result.len(), elapsed.saturating_sub(HOLD_BACK) as usize * 4);
-        }
-        let delivered = ((100 - latency) * 480) as usize;
-        stop.store(true, Ordering::Release);
-        result.extend(mixer.finish(48_000).unwrap());
-        assert_eq!(result.len(), 48_000 * 4);
-        // The hardware delay affects when we receive samples, never where
-        // they land. Only data not delivered by Stop can be missing.
-        assert!(result[..delivered * 4]
-            .chunks_exact(4)
-            .all(|s| s == [0, 32, 0, 64]));
-        assert!(result[delivered * 4..].iter().all(|&b| b == 0));
-    }
-}
-
-#[test]
 fn stop_flushes_sinc_lookahead_even_if_no_initial_block_was_emitted() {
     for rate in [8_000, 44_100, 48_000, 96_000] {
         let mut mixer = Mixer::open(false, false, None, &AtomicBool::new(false)).unwrap();
@@ -291,7 +253,7 @@ fn stop_flushes_sinc_lookahead_even_if_no_initial_block_was_emitted() {
         *sound.last_mut().unwrap() = [0.5; 2];
         track.push(packet(&sound, 0), ORIGIN, 480);
         assert!(track.resampler.pending() > 0.0);
-        mixer.tracks.push(track);
+        mixer.inputs.push(Input::new(track));
         assert!(mixer.block(480).unwrap().is_empty());
         let pcm = mixer.finish(480).unwrap();
         assert_eq!(pcm.len(), 480 * 4);

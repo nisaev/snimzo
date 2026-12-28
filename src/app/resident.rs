@@ -63,7 +63,7 @@ impl Request {
 
     fn may_open(self, now: Status) -> bool {
         match self.event {
-            Event::Stop | Event::Quit => false,
+            Event::Stop | Event::Quit | Event::CheckUpdates => false,
             Event::Video | Event::Preferences => !self.stale(now),
             Event::Region | Event::Full => true,
         }
@@ -78,6 +78,7 @@ fn command(event: Event) -> u8 {
         Event::Preferences => b'P',
         Event::Stop => b'S',
         Event::Quit => b'Q',
+        Event::CheckUpdates => unreachable!("updates are handled by the resident"),
     }
 }
 
@@ -206,11 +207,31 @@ pub(super) fn resident() -> Result<(), String> {
         )
     })?;
     let mut session: Option<Worker> = None;
-    for request in events {
+    let mut updates = crate::windows::update::Updates::new();
+    loop {
+        let request = match events.recv_timeout(updates.timeout()) {
+            Ok(request) if request.event != Event::CheckUpdates => request,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            other => {
+                if session
+                    .as_mut()
+                    .is_some_and(|worker| matches!(worker.child.try_wait(), Ok(Some(_))))
+                {
+                    session = None;
+                }
+                if updates.tick(session.is_none(), other.is_ok()) {
+                    break;
+                }
+                continue;
+            }
+        };
         if request.stale(*status.lock().unwrap()) {
             continue;
         }
         let event = request.event;
+        if event == Event::Preferences {
+            updates.settings_opened();
+        }
         if let Some(worker) = session.as_mut() {
             match worker.send(event) {
                 Ok(true) if event == Event::Quit => break,

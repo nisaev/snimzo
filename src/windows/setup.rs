@@ -11,6 +11,7 @@ pub(in crate::windows) mod registry;
 mod retire;
 #[cfg(test)]
 mod tests;
+pub(in crate::windows) mod upgrade;
 
 use assets::Assets;
 use files::{Hash, NewDirs, Replacement};
@@ -95,6 +96,7 @@ pub(crate) fn save_video_profile(profile: Option<[u8; 16]>) -> Result<(), String
 enum Action {
     Install,
     Confirmed,
+    Update(u32),
     Uninstall,
 }
 
@@ -107,11 +109,20 @@ fn action(executable: &OsStr, args: &[OsString]) -> SetupResult<Option<Action>> 
         [] if setup_name => Ok(Some(Action::Install)),
         [arg] if arg == "--install" => Ok(Some(Action::Install)),
         [arg] if arg == "--install-confirmed" => Ok(Some(Action::Confirmed)),
+        [arg, parent] if setup_name && arg == "--install-update" => parent
+            .to_str()
+            .and_then(|id| id.parse().ok())
+            .filter(|&id| id != 0 && id != std::process::id())
+            .map(|pid| Some(Action::Update(pid)))
+            .ok_or_else(|| tr!("Неверная команда обновления.", "Invalid update request.").into()),
         [arg] if arg == "--uninstall" => Ok(Some(Action::Uninstall)),
         _ if setup_name
-            || args
-                .iter()
-                .any(|a| a == "--install" || a == "--install-confirmed" || a == "--uninstall") =>
+            || args.iter().any(|a| {
+                a == "--install"
+                    || a == "--install-confirmed"
+                    || a == "--install-update"
+                    || a == "--uninstall"
+            }) =>
         {
             Err(tr!(
                 "Укажите только одну команду установки или удаления.",
@@ -143,7 +154,11 @@ pub fn handle() -> bool {
         return false;
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [arg] if arg == "--after-install") {
+        upgrade::clean_after_install();
+    }
     let quiet = args.iter().any(|arg| arg == "--install-confirmed");
+    let mut resume = false;
     let title = if args.iter().any(|arg| arg == "--uninstall") {
         tr!("Удаление DD>Snimzo", "Uninstall DD>Snimzo")
     } else {
@@ -179,8 +194,21 @@ pub fn handle() -> bool {
         }
         let paths = Paths::load()?;
         let bundled = command != Action::Uninstall && bundle::present(&exe)?;
-        if command != Action::Confirmed && !confirm(title, &paths, command, bundled) {
-            return Ok(true);
+        match command {
+            Action::Update(parent) => {
+                native::wait_for_exit(parent)?;
+                resume = true;
+                if !bundled || !upgrade::owns_installation(&paths)? {
+                    return Err(tr!(
+                        "Не удалось проверить установку Snimzo.",
+                        "Could not verify the Snimzo installation."
+                    )
+                    .into());
+                }
+            }
+            Action::Confirmed => {}
+            _ if !confirm(title, &paths, command, bundled) => return Ok(true),
+            _ => {}
         }
         // The installer lock spans the handoff to the new tray. A second
         // installer must not enter the gap between releasing the tray lock
@@ -196,7 +224,7 @@ pub fn handle() -> bool {
                 ))?;
                 uninstall(&paths, &exe, guard, info)?
             }
-            Action::Install | Action::Confirmed => {
+            Action::Install | Action::Confirmed | Action::Update(_) => {
                 // Older installers and residents have their own mutex names.
                 // Keep both generations excluded until rollback or commit.
                 let _legacy_guards = migration::lock()?;
@@ -204,7 +232,7 @@ pub fn handle() -> bool {
                 install(&paths, &exe, guard, previous, bundled, legacy)?
             }
         };
-        if !quiet {
+        if !quiet && !resume {
             native::dialog(title, &note, 0x40);
         }
         Ok::<bool, String>(true)
@@ -219,6 +247,10 @@ pub fn handle() -> bool {
             std::process::exit(1)
         }
         Err(message) => {
+            if resume {
+                // Transactional setup has rolled back and released its guards.
+                let _ = upgrade::restart_registered();
+            }
             native::dialog(title, &message, 0x10);
             true
         }

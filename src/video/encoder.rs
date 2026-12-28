@@ -592,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires pinned FFmpeg and ffprobe, only synthetic GDI frames and silent PCM"]
+    #[ignore = "requires pinned FFmpeg and ffprobe, only synthetic GDI frames and test tones"]
     fn cursor_loss_keeps_every_av1_frame_and_aac_in_one_recording() {
         let verifier = Program::probe();
         let id = SystemTime::now()
@@ -618,17 +618,55 @@ mod tests {
         let mut encoder = Encoder::open(settings, area, &dir).unwrap();
         let mut input =
             stream::Stream::new(encoder.take_input().unwrap(), 64, 64, 25, true).unwrap();
-        let silence = [0u8; 1920 * 4];
+        let sound = crate::windows::audio::recovery_audio();
+        let mut blocks = sound.chunks_exact(1920 * 4);
         crate::windows::frames::tests::cursor_sequence(|pixels| {
             input.video(pixels).unwrap();
-            input.audio(&silence).unwrap();
+            input.audio(blocks.next().unwrap()).unwrap();
         });
+        assert!(blocks.next().is_none());
         drop(input);
         let path = encoder.finish().unwrap();
         let video = packet_times(&verifier, &path, "v:0");
         let audio = packet_times(&verifier, &path, "a:0");
+        let decoded = Program::find()
+            .unwrap()
+            .command()
+            .arg("-i")
+            .arg(&path)
+            .args([
+                "-map", "0:a:0", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
+        assert!(decoded.status.success());
+        for (second, audible) in [
+            (0, [true, true]),
+            (2, [false, true]),
+            (3, [false, false]),
+            (5, [true, false]),
+            (7, [true, true]),
+        ] {
+            let start = (second * 48000 + 24000) * 4;
+            for (channel, expected) in audible.into_iter().enumerate() {
+                let i = 2 * channel;
+                let peak = decoded.stdout[start..start + 4800 * 4]
+                    .chunks_exact(4)
+                    .map(|pair| i16::from_le_bytes([pair[i], pair[i + 1]]).unsigned_abs())
+                    .max()
+                    .unwrap();
+                assert!(
+                    if expected { peak > 2000 } else { peak < 500 },
+                    "second {second}, channel {channel}, peak {peak}"
+                );
+            }
+        }
+        eprintln!(
+            "Verified decoded AAC through independent and simultaneous audio loss and recovery"
+        );
         assert_eq!(video.len(), 201);
         for (i, time) in video.iter().enumerate() {
             assert!((time - i as f64 / 25.).abs() < 0.001, "frame {i} at {time}");

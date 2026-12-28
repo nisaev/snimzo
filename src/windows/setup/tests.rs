@@ -122,6 +122,23 @@ fn quiet_install_requires_the_exact_explicit_option() {
 }
 
 #[test]
+fn updater_requires_a_setup_executable_and_a_single_valid_parent_pid() {
+    let setup = OsStr::new("Snimzo-Setup-test.exe");
+    let args = ["--install-update".into(), "1".into()];
+    assert_eq!(action(setup, &args).unwrap(), Some(Action::Update(1)));
+    assert!(action(OsStr::new("snimzo.exe"), &args).is_err());
+    for pid in ["0", "-1", "bad", "4294967296"] {
+        assert!(action(setup, &["--install-update".into(), pid.into()]).is_err());
+    }
+    assert!(action(setup, &args[..1]).is_err());
+    assert!(action(
+        setup,
+        &["--install-update".into(), "1".into(), "--uninstall".into()]
+    )
+    .is_err());
+}
+
+#[test]
 fn installed_resident_starts_without_reentering_setup() {
     let paths = paths();
     let command = resident_command(&paths);

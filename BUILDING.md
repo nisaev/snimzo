@@ -1,6 +1,6 @@
 # Building DD>Snimzo
 
-Use a local Rust toolchain. The Windows 0.3.2 build uses Rust 1.101.0. Linux and macOS remain at 0.3.1. GPUI 0.2.2 is the only direct Cargo dependency. The root manifest targets Windows. The separate Unix manifest points at the same Rust sources and selects GPUI features for Linux and macOS. Keep each lockfile with its own manifest. You can build locally or run the manual Windows and Mac workflows on GitHub.
+Use a local Rust toolchain. The Windows 0.3.3 build uses Rust 1.101.0. Linux and macOS remain at 0.3.1. GPUI 0.2.2 is the only direct Cargo dependency. The root manifest targets Windows. The separate Unix manifest points at the same Rust sources and selects GPUI features for Linux and macOS. Keep each lockfile with its own manifest. You can build locally or run the manual Windows and Mac workflows on GitHub.
 
 ## Windows
 
@@ -11,24 +11,24 @@ cargo fetch --locked --target x86_64-pc-windows-msvc
 .\packaging\windows\build.ps1 -Test
 ```
 
-This produces the portable `target\release\snimzo.exe` and `target\pack.exe`. To package a full installer with the same encoder as the release, use the [official setup](https://github.com/nisaev/snimzo/releases/download/v0.3.2/Snimzo-Setup-0.3.2-x64.exe) as data. Check it against [SHA256SUMS.txt](https://github.com/nisaev/snimzo/releases/download/v0.3.2/SHA256SUMS.txt) first. Use a new directory for the export.
+This produces the portable `target\release\snimzo.exe` and `target\pack.exe`. To package a full installer with the same encoder as the release, use the [official setup](https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe) as data. Check it against [SHA256SUMS.txt](https://github.com/nisaev/snimzo/releases/download/v0.3.3/SHA256SUMS.txt) first. Use a new directory for the export.
 
 ```powershell
-.\target\pack.exe export-encoder .\Snimzo-Setup-0.3.2-x64.exe .\target\encoder
+.\target\pack.exe export-encoder .\Snimzo-Setup-0.3.3-x64.exe .\target\encoder
 .\packaging\windows\build.ps1 -FFmpegRoot .\target\encoder
 ```
 
-The packer never launches the supplied executable. It checks the fixed file sizes and SHA-256 digests before exporting only `bin/ffmpeg.exe`, `LICENSE` and `README.txt`. The build also accepts this directory via `SNIMZO_FFMPEG_ROOT`. The result is a single `dist\Snimzo-Setup-0.3.2-x64.exe`. The packer refuses to overwrite an existing output. It compresses the three files using Windows LZMS and runs the installer decoder to compare all four files byte for byte. The decoder uses fixed names and per-file limits.
+The packer never launches the supplied executable. It checks the fixed file sizes and SHA-256 digests before exporting only `bin/ffmpeg.exe`, `LICENSE` and `README.txt`. The build also accepts this directory via `SNIMZO_FFMPEG_ROOT`. The result is a single `dist\Snimzo-Setup-0.3.3-x64.exe`. The packer refuses to overwrite an existing output. It compresses the three files using Windows LZMS and runs the installer decoder to compare all four files byte for byte. The decoder uses fixed names and per-file limits.
 
 ### Building FFmpeg and verifying recording
 
-The [complete source archive](https://github.com/nisaev/snimzo/releases/download/v0.3.2/Snimzo-FFmpeg-9.1-sources.tar.gz) and [build recipe](packaging/windows/ffmpeg/README.md) cover the included FFmpeg executable. Changes to compilers or inputs can change binary hashes. Review the outputs and update [the encoder pins](src/ffmpeg_assets.rs) before rebuilding both Snimzo and the packer. Never accept pins supplied by the installer itself. Follow the [distribution terms](THIRD_PARTY_NOTICES.md#ffmpeg).
+The [complete source archive](https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-FFmpeg-9.1-sources.tar.gz) and [build recipe](packaging/windows/ffmpeg/README.md) cover the included FFmpeg executable. Changes to compilers or inputs can change binary hashes. Review the outputs and update [the encoder pins](src/ffmpeg_assets.rs) before rebuilding both Snimzo and the packer. Never accept pins supplied by the installer itself. Follow the [distribution terms](THIRD_PARTY_NOTICES.md#ffmpeg).
 
 The optional recording tests use synthetic images and audio. They need a matched, verified FFmpeg and ffprobe beside the test executable or the supported Gyan 9.1 Full WinGet installation. Run `cargo test --frozen --release -- video::encoder::tests:: --ignored --test-threads=1 --nocapture`. The separate tray test briefly registers real shortcuts. Exit Snimzo before running that test.
 
 The [FFmpeg workflow](.github/workflows/ffmpeg.yml) compiles from the archive that accompanies the release. Leave `source_run` empty to export fresh copies of the locked sources. To verify a second build, supply a run ID while its `ffmpeg-sources` artifact is available. The workflow checks the reviewed archive digest before extracting anything. When changing source inputs, review the new archive and update `SOURCE_SHA256` in both workflows.
 
-The [Windows workflow](.github/workflows/windows.yml) takes the reviewed FFmpeg run ID as `ffmpeg_run`. It rechecks the files, runs the recording tests and verifies the installer on a temporary runner. The published installer has no runtime dependency on GitHub.
+The [Windows workflow](.github/workflows/windows.yml) takes the reviewed FFmpeg run ID as `ffmpeg_run`. It rechecks the files, runs the recording tests and verifies the installer on a temporary runner. The Windows job also exercises the approved update handoff on a disposable installation, including the wait for the previous tray, restart, preserved opt-out and cleanup. Setup works offline. Optional checks in the installed app use Windows WinHTTP and the public GitHub Releases API. The SHA-256 from GitHub protects against corrupted downloads and depends on trust in the repository and GitHub. It is not a publisher signature.
 
 ## Linux
 

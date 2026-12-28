@@ -94,6 +94,7 @@ enum Action {
     TrayClick(TrayClick),
     ToggleSnap,
     ToggleEdit,
+    ToggleUpdates,
     Format(ImageFormat),
     Quality(u32),
     Browse,
@@ -627,6 +628,7 @@ impl Panel {
                     || self.prefs.snap != p.snap
                     || self.prefs.tray_click != p.tray_click
                     || self.prefs.edit_immediately != p.edit_immediately
+                    || self.prefs.automatic_updates != p.automatic_updates
             }
             Tab::Saving => {
                 self.prefs.folder.is_some()
@@ -645,6 +647,7 @@ impl Panel {
                 self.prefs.snap = p.snap;
                 self.prefs.tray_click = p.tray_click;
                 self.prefs.edit_immediately = p.edit_immediately;
+                self.prefs.automatic_updates = p.automatic_updates;
                 self.set_language(p.language, w);
             }
             Tab::Saving => {
@@ -738,6 +741,9 @@ impl Panel {
             Action::Language(lang) if defaults => self.set_language(lang, w),
             Action::TrayClick(click) if defaults => self.prefs.tray_click = click,
             Action::ToggleSnap if defaults => self.prefs.snap = !self.prefs.snap,
+            Action::ToggleUpdates if defaults => {
+                self.prefs.automatic_updates = !self.prefs.automatic_updates
+            }
             Action::ToggleEdit if defaults => {
                 self.prefs.edit_immediately = !self.prefs.edit_immediately
             }

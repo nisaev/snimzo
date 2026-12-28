@@ -6,7 +6,7 @@
   Capture a region, mark it up and copy it. Record the same region when a still image falls short.
 </p>
 <p align="center">
-  <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.2/Snimzo-Setup-0.3.2-x64.exe"><b>Windows offline setup</b></a> ·
+  <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe"><b>Windows offline setup</b></a> ·
   <a href="https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-universal.zip"><b>Download for Mac</b></a> ·
   <a href="https://github.com/nisaev/snimzo/releases">All downloads</a> ·
   <a href="BUILDING.md">Build from source</a> ·
@@ -17,23 +17,25 @@ Snimzo is a lightweight screenshot editor and screen recorder by [DD](https://gi
 
 ## Get Snimzo
 
-**Windows 0.3.2** keeps recording when another application, such as a virtual machine, takes control of the mouse pointer. The pointer returns to the video automatically when Windows makes it available again. The macOS and Linux previews remain at **0.3.1**.
+**Windows 0.3.3** keeps recording when an audio device disconnects. Each source reconnects independently. The installed app can also check GitHub for updates. The macOS and Linux previews remain at **0.3.1**.
 
 | Platform | Download | What to expect |
 | --- | --- | --- |
-| Windows 10 and 11 x64 | [Offline setup](https://github.com/nisaev/snimzo/releases/download/v0.3.2/Snimzo-Setup-0.3.2-x64.exe) | Includes FFmpeg for local recording, the tray app, shortcuts and editor |
-| Windows x64 | [Portable app](https://github.com/nisaev/snimzo/releases/download/v0.3.2/snimzo.exe) | Run directly without changing startup or Windows shortcut settings |
+| Windows 10 and 11 x64 | [Offline setup](https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe) | Includes FFmpeg for local recording, the tray app, shortcuts and editor |
+| Windows x64 | [Portable app](https://github.com/nisaev/snimzo/releases/download/v0.3.3/snimzo.exe) | Run directly without changing startup or Windows shortcut settings |
 | Debian 13 amd64 | [Debian package](https://github.com/nisaev/snimzo/releases/download/v0.3.1/snimzo_0.3.1_amd64.deb) | Linux preview with launcher, X11 capture, Wayland portal and optional X11 recording |
 | Linux x86-64 | [Portable archive](https://github.com/nisaev/snimzo/releases/download/v0.3.1/snimzo-0.3.1-linux-amd64.tar.gz) | Same preview, requires glibc 2.41 or newer and compatible desktop libraries |
 | macOS 12+ | [Universal ZIP](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-universal.zip) · [Apple Silicon](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-arm64.zip) · [Intel](https://github.com/nisaev/snimzo/releases/download/v0.3.1/Snimzo-0.3.1-macOS-x86_64.zip) | Preview with main-display screenshots, cropping and annotation. Ad hoc signed, without Apple notarization |
 
-Verify downloads using the [Windows 0.3.2 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.2/SHA256SUMS.txt) or the [macOS and Linux 0.3.1 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.1/SHA256SUMS.txt). The Windows binaries are unsigned.
+Verify downloads using the [Windows 0.3.3 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.3/SHA256SUMS.txt) or the [macOS and Linux 0.3.1 checksums](https://github.com/nisaev/snimzo/releases/download/v0.3.1/SHA256SUMS.txt). The Windows binaries are unsigned.
 
 ### Windows setup
 
-For an update, finish any active recording and exit Snimzo from the tray first. Download **[Snimzo-Setup-0.3.2-x64.exe](https://github.com/nisaev/snimzo/releases/download/v0.3.2/Snimzo-Setup-0.3.2-x64.exe)**, run it and confirm the installation. That single file works on a disconnected PC. It includes a verified FFmpeg 9.1 executable, the component licenses and the build information. No codec pack or extra installer is needed.
+From 0.3.2 or earlier, finish any recording, close the editor and exit Snimzo from the tray. Download **[Snimzo-Setup-0.3.3-x64.exe](https://github.com/nisaev/snimzo/releases/download/v0.3.3/Snimzo-Setup-0.3.3-x64.exe)**, run it and confirm the installation. That single file works on a disconnected PC. It includes a verified FFmpeg 9.1 executable, the component licenses and the build information. No codec pack or extra installer is needed.
 
 Setup installs in `%LOCALAPPDATA%\Programs\Snimzo`, adds a Start menu shortcut, starts Snimzo at sign-in and assigns Print Screen to Snimzo for your account. If another app owns a shortcut, free it there. Snimzo retries automatically. Windows may require signing out and back in. Uninstallation restores the previous Print Screen preference if it is still under Snimzo's control, and keeps your captures.
+
+Starting with 0.3.3, the installed tray app checks the latest stable release on GitHub once a day while idle. Turn this off in **Settings → General → Check GitHub for updates automatically**. Use **Check for updates** in the tray menu at any time, including when automatic checks are off. Snimzo asks before downloading the offline installer. It checks the size and SHA-256 against the GitHub release metadata and waits for all Snimzo windows to close before restarting. The portable app only checks on request and offers to open the release page.
 
 For portable recording, put the verified `ffmpeg.exe` from the Snimzo setup beside `snimzo.exe`. The app also accepts the previously supported Gyan 9.1 Full build beside the app or in its known per-user WinGet location. Upgrades keep a complete verified Gyan installation. See [the encoder sources and license information](THIRD_PARTY_NOTICES.md#ffmpeg).
 
@@ -69,13 +71,14 @@ Right-click the Windows tray icon and choose **Record screen (video)**. Select a
 - Defaults are AV1 in MP4, 30 fps and 100% scale. Switch to H.264, HEVC or MKV, adjust quality or bitrate, and choose whether to include the pointer.
 - Scaling applies to both dimensions while recording. A 2000 × 2000 region at 25% produces a 500 × 500 video.
 - Microphone and system audio start off for every recording. Enable either or both. The microphone selector starts with the system default and shows a live level meter. Audio defaults to AAC at 128 kbps.
+- If the microphone or system output disappears, recording continues. Missing audio becomes silence on the same timeline. The Windows default follows device changes. A microphone chosen by name waits for that device to return. Snimzo also skips missing mouse pointers and brief frame transfer failures.
 - Stop with **Ctrl+Shift+F11** when available, the Windows tray menu or the recording controls. Snimzo saves videos in a subfolder of your capture folder.
 
 ## Settings and privacy
 
 Open **Settings** to choose the interface language, tray click action, automatic window selection, editor behavior, save location, image format and video defaults. The interface follows the system language and uses English unless it detects Russian. The **About** tab links to the project, developer and license texts.
 
-Snimzo has no account, upload service, telemetry or capture history. It stores preferences locally. It does not save microphone choices or enable an audio source for a later recording. Desktop clipboard managers and screenshot portals may keep their own copies.
+Snimzo has no account, upload service, telemetry or capture history. Update checks contact GitHub over HTTPS without sending capture content, file paths or device IDs. GitHub receives ordinary connection information such as your IP address. All capture tools work offline. It stores preferences locally. It does not save microphone choices or enable an audio source for a later recording. Desktop clipboard managers and screenshot portals may keep their own copies.
 
 ## Linux and macOS previews
 

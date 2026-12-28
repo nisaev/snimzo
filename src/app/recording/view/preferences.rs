@@ -198,7 +198,18 @@ impl Panel {
                         ),
                         p.edit_immediately,
                         Action::ToggleEdit,
-                    )),
+                    ))
+                    .when(cfg!(windows), |panel| {
+                        panel.child(toggle(
+                            cx,
+                            tr!(
+                                "Проверять обновления на GitHub",
+                                "Check GitHub for updates automatically"
+                            ),
+                            p.automatic_updates,
+                            Action::ToggleUpdates,
+                        ))
+                    }),
             )
             .when(cfg!(windows), |panel| {
                 panel.child(

@@ -7,6 +7,7 @@ pub(crate) mod preferences;
 pub mod setup;
 pub mod snap;
 pub mod tray;
+pub(crate) mod update;
 pub mod window;
 
 #[repr(C)]

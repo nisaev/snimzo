@@ -56,6 +56,7 @@ pub struct Preferences {
     pub tray_click: TrayClick,
     pub snap: bool,
     pub edit_immediately: bool,
+    pub automatic_updates: bool,
     pub format: ImageFormat,
     pub jpeg_quality: u32,
     pub folder: Option<PathBuf>,
@@ -68,6 +69,7 @@ impl Default for Preferences {
             tray_click: TrayClick::Region,
             snap: true,
             edit_immediately: false,
+            automatic_updates: true,
             format: ImageFormat::Png,
             jpeg_quality: 90,
             folder: None,
@@ -142,7 +144,10 @@ impl Preferences {
         bytes.extend([
             self.language as u8,
             self.tray_click as u8,
-            self.snap as u8 | ((self.edit_immediately as u8) << 1),
+            // A clear bit also enables checks for pre-0.3.3 profiles.
+            self.snap as u8
+                | ((self.edit_immediately as u8) << 1)
+                | ((!self.automatic_updates as u8) << 2),
             self.format as u8,
             self.jpeg_quality as u8,
             0,
@@ -164,7 +169,7 @@ impl Preferences {
         if !(10..=65_534).contains(&bytes.len())
             || !bytes.len().is_multiple_of(2)
             || !bytes.starts_with(b"SNP1")
-            || bytes[6] & !3 != 0
+            || bytes[6] & !7 != 0
             || !(50..=100).contains(&bytes[8])
             || bytes[9] != 0
         {
@@ -201,6 +206,7 @@ impl Preferences {
             },
             snap: bytes[6] & 1 != 0,
             edit_immediately: bytes[6] & 2 != 0,
+            automatic_updates: bytes[6] & 4 == 0,
             format: match bytes[7] {
                 0 => ImageFormat::Png,
                 1 => ImageFormat::Jpeg,
@@ -223,6 +229,7 @@ mod tests {
             tray_click: TrayClick::Video,
             snap: false,
             edit_immediately: true,
+            automatic_updates: false,
             format: ImageFormat::Jpeg,
             jpeg_quality: 84,
             folder: Some(
@@ -272,6 +279,16 @@ mod tests {
     }
 
     #[test]
+    fn existing_profiles_enable_checks_and_opt_out_round_trips() {
+        let data = b"SNP1\x02\x01\x03\x01\x54\x00";
+        let mut profile = Preferences::decode(data).unwrap();
+        assert!(profile.automatic_updates);
+        assert_eq!(profile.encode(), data);
+        profile.automatic_updates = false;
+        assert_eq!(Preferences::decode(&profile.encode()).unwrap(), profile);
+    }
+
+    #[test]
     fn reject_bad_settings_and_non_folder_paths() {
         let original = Preferences::default().encode();
         for n in 0..original.len() {
@@ -282,7 +299,7 @@ mod tests {
             (3, b'2'),
             (4, 3),
             (5, 5),
-            (6, 4),
+            (6, 8),
             (7, 3),
             (8, 49),
             (8, 101),

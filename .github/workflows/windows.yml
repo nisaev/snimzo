@@ -103,6 +103,54 @@ jobs:
           if ($autorun -ine ('"' + (Join-Path $dir 'snimzo.exe') + '"')) { throw 'Unexpected sign-in entry' }
           if ((Get-ItemPropertyValue 'HKCU:\Control Panel\Keyboard' -Name PrintScreenKeyForSnippingEnabled) -ne 0) { throw 'Unexpected Print Screen preference' }
           Write-Output 'Installation, hashes, shortcut, login, Print Screen and tray launch passed.'
+          # Simulate an approved update on this disposable, idle tray only.
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class SnimzoTrayLifecycle {
+              [DllImport("user32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+              private static extern IntPtr FindWindowW(string klass, string name);
+              [DllImport("user32.dll")]
+              private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
+              [DllImport("user32.dll")]
+              private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message, UIntPtr w, IntPtr l, uint flags, uint timeout, out UIntPtr result);
+              private static bool Send(uint pid, uint message) {
+                  IntPtr hwnd = FindWindowW("Snimzo.Tray.Window", null);
+                  uint owner;
+                  UIntPtr result;
+                  if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out owner) == 0 || pid != owner) return false;
+                  return SendMessageTimeoutW(hwnd, message, UIntPtr.Zero, IntPtr.Zero, 3, 2500, out result) != IntPtr.Zero;
+              }
+              public static bool Responds(uint pid) { return Send(pid, 0); }
+              public static bool CloseTray(uint pid) { return Send(pid, 0x10); }
+          }
+          '@
+          $old = @(Get-Process -Name snimzo | Where-Object Path -EQ (Join-Path $dir 'snimzo.exe'))
+          if ($old.Count -ne 1 -or ![SnimzoTrayLifecycle]::Responds($old[0].Id)) { throw 'Expected one clean tray' }
+          $cache = Join-Path $env:LOCALAPPDATA 'Snimzo\Updates'
+          $pin = (Get-FileHash -LiteralPath $setup.FullName).Hash.ToLowerInvariant()
+          $staged = Join-Path $cache "Snimzo-Setup-$pin.exe"
+          New-Item -ItemType Directory -Path $cache -Force | Out-Null
+          [IO.File]::Copy($setup.FullName, $staged, $false)
+          if ((Get-FileHash -LiteralPath $staged).Hash -ine $pin) { throw 'Incorrect staged setup' }
+          $profile = 'HKCU:\Software\Snimzo'
+          New-Item -Path $profile -Force | Out-Null
+          [byte[]]$prefs = 83,78,80,49,2,1,5,0,90,0
+          New-ItemProperty -Path $profile -Name PreferencesV1 -PropertyType Binary -Value $prefs | Out-Null
+          $env:SNIMZO_SETUP_CLEANUP_SHA256 = $pin
+          $updater = Start-Process -FilePath $staged -ArgumentList @('--install-update', [string]$old[0].Id) -WindowStyle Hidden -PassThru
+          if ($updater.WaitForExit(700)) { throw 'Update did not wait for the resident' }
+          if (![SnimzoTrayLifecycle]::CloseTray($old[0].Id) -or !$old[0].WaitForExit(10000)) { throw 'Idle tray did not exit' }
+          if (!$updater.WaitForExit(60000)) { throw 'Update did not finish' }
+          $tray = @(Get-Process -Name snimzo | Where-Object Path -EQ (Join-Path $dir 'snimzo.exe'))
+          if ($tray.Count -ne 1 -or $tray[0].Id -eq $old[0].Id -or ![SnimzoTrayLifecycle]::Responds($tray[0].Id)) { throw 'Tray did not restart' }
+          foreach ($item in $files.GetEnumerator()) {
+            if ((Get-FileHash -LiteralPath (Join-Path $dir $item.Key)).Hash -cne (Get-FileHash -LiteralPath $item.Value).Hash) { throw "Invalid updated file $($item.Key)" }
+          }
+          if (((Get-ItemPropertyValue $profile -Name PreferencesV1) -join ',') -cne ($prefs -join ',')) { throw 'Settings changed' }
+          for ($i=0; $i -lt 30 -and (Test-Path -LiteralPath $staged); $i++) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path -LiteralPath $staged) { throw 'Verified installer was not cleaned up' }
+          Write-Output 'Update handoff, tray restart, file hashes, saved opt-out and cleanup passed.'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release

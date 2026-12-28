@@ -20,6 +20,7 @@ pub enum Event {
     Full,
     Video,
     Preferences,
+    CheckUpdates,
     Stop,
     Quit,
 }
@@ -674,6 +675,10 @@ impl State {
             item(VIDEO, mode.video_label());
             if !mode.recording() {
                 item(PREFERENCES, tr!("&Настройки…", "&Settings…"));
+                item(
+                    UPDATES,
+                    tr!("Проверить &обновления…", "Check for &updates…"),
+                );
                 if !keys.complete() {
                     AppendMenuW(menu, MF_SEPARATOR, 0, null());
                     item(
@@ -716,6 +721,7 @@ impl State {
             VIDEO if mode.recording() => self.stop_recording(),
             VIDEO => self.delayed_capture(Event::Video),
             PREFERENCES if !mode.recording() => self.queued.set(Some(Event::Preferences)),
+            UPDATES if !mode.recording() => self.queued.set(Some(Event::CheckUpdates)),
             REGION if !mode.recording() => self.delayed_capture(Event::Region),
             FULL if !mode.recording() => self.delayed_capture(Event::Full),
             OPEN_FOLDER => {
@@ -772,6 +778,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
     if !matches!(
         url,
         "https://github.com/nisaev/snimzo"
+            | "https://github.com/nisaev/snimzo/releases/latest"
             | "https://github.com/nisaev"
             | "https://gpui.rs/"
             | "https://rust-lang.org/"
@@ -1057,6 +1064,7 @@ const RETRY: i32 = 4;
 const OPEN_FOLDER: i32 = 5;
 const VIDEO: i32 = 6;
 const PREFERENCES: i32 = 7;
+const UPDATES: i32 = 8;
 const SM_CXSMICON: i32 = 49;
 const CAPTURE: usize = 1;
 const RETRY_ICON: usize = 2;
@@ -1385,6 +1393,7 @@ mod tests {
     fn about_links_require_an_exact_match_without_opening_a_browser() {
         for url in [
             "https://github.com/nisaev/snimzo",
+            "https://github.com/nisaev/snimzo/releases/latest",
             "https://github.com/nisaev",
             "https://gpui.rs/",
             "https://rust-lang.org/",

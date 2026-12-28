@@ -259,7 +259,7 @@ impl Request {
                 capture().map(|d| Self::Capture(event, d))
             }
             Event::Preferences => Ok(Self::Preferences),
-            Event::Stop | Event::Quit => Err(tr!(
+            Event::CheckUpdates | Event::Stop | Event::Quit => Err(tr!(
                 "Команда не открывает окно.",
                 "This command does not open a window."
             )

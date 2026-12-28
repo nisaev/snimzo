@@ -5,16 +5,23 @@ mod convert;
 #[cfg(test)]
 mod tests;
 mod wasapi;
+mod worker;
+#[cfg(test)]
+pub(crate) use worker::tests::recovery_audio;
 
 use convert::Resampler;
 use std::{
     collections::VecDeque,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
 pub use wasapi::{default_microphone, microphones};
-use wasapi::{Packet, Session, Source, Stream};
+use wasapi::{Packet, Session, Source};
+use worker::Input;
 
 /// Windows endpoint IDs are opaque and distinct even for identical models.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -106,13 +113,8 @@ const HOLD_BACK: u64 = 120 * 48;
 const CAPACITY: usize = RATE as usize / 2;
 
 pub struct Mixer {
-    streams: Vec<Stream>,
-    // Drop the streams before unregistering notifications and leaving COM.
-    session: Option<Session>,
-    // Independent of the native streams so Stop can release the devices
-    // immediately and still drain every sample we have already collected.
-    tracks: Vec<Track>,
-    origin: u64,
+    inputs: Vec<Input>,
+    stop: Arc<AtomicBool>,
     cursor: i64,
     limiter: Limiter,
 }
@@ -125,20 +127,6 @@ fn check_running(stop: &AtomicBool) -> Result<(), String> {
     }
 }
 
-// Starting one endpoint can take noticeable time, especially over Bluetooth.
-// Check for cancellation between starts and again before announcing success.
-fn start_sources<T>(
-    sources: &mut [T],
-    stop: &AtomicBool,
-    mut start: impl FnMut(&mut T) -> Result<(), String>,
-) -> Result<(), String> {
-    for source in sources {
-        check_running(stop)?;
-        start(source)?;
-    }
-    check_running(stop)
-}
-
 impl Mixer {
     pub fn open(
         microphone: bool,
@@ -148,63 +136,50 @@ impl Mixer {
     ) -> Result<Self, String> {
         check_running(stop)?;
         let mut mixer = Self {
-            streams: Vec::new(),
-            tracks: Vec::new(),
-            session: None,
-            origin: 0,
+            inputs: Vec::new(),
+            stop: Arc::new(AtomicBool::new(false)),
             cursor: 0,
             limiter: Limiter::default(),
         };
         if !microphone && !system {
             return Ok(mixer);
         }
-        let selected = if microphone { microphone_id } else { None };
-        let session = mixer.session.insert(Session::open(selected)?);
-        for (enabled, source) in [
-            (microphone, Source::Mic(microphone_id)),
-            (system, Source::System),
-        ] {
-            if enabled {
-                check_running(stop)?;
-                let stream = session.stream(source, stop)?;
-                let track = Track::new(stream.rate());
-                mixer.streams.push(stream);
-                mixer.tracks.push(track);
-            }
+
+        let sources = [
+            microphone.then_some(Source::Mic(microphone_id)),
+            system.then_some(Source::System),
+        ];
+        // Prepare the filters before starting the clock. Opening even the
+        // first device is asynchronous, so an unavailable endpoint starts
+        // with silence at PTS zero and can return during this recording.
+        for _ in sources.into_iter().flatten() {
+            mixer.inputs.push(Input::new(Track::new(RATE)));
         }
-        // Configure both devices before starting either of them.
-        start_sources(&mut mixer.streams, stop, |stream| {
-            session.check(stream)?;
-            stream.start(stop)
-        })?;
-        // The video clock starts on return. Do not include startup delays
-        // (e.g. bringing up a Bluetooth headset) in the audio timeline.
-        mixer.origin = wasapi::qpc_100ns()?;
+        let origin = wasapi::qpc_100ns()?;
+        for (input, source) in mixer.inputs.iter_mut().zip(sources.into_iter().flatten()) {
+            check_running(stop)?;
+            input.start(source, origin, mixer.stop.clone())?;
+        }
+        check_running(stop)?;
         Ok(mixer)
     }
 
-    /// Poll independently of the target frame rate. Even at 10 fps the last
-    /// packets before Stop should already be in our own bounded timeline.
+    /// The video thread never calls WASAPI or waits for a source to return.
     pub fn poll(&mut self, stop: &AtomicBool) -> Result<(), String> {
-        let Some(session) = &self.session else {
-            return Ok(());
-        };
         if stop.load(Ordering::Acquire) {
-            return Ok(());
+            self.stop_inputs();
         }
-        let now = wasapi::qpc_100ns()?.saturating_sub(self.origin);
-        let elapsed = (u128::from(now) * u128::from(RATE) / 10_000_000) as i64;
-        for (stream, track) in self.streams.iter_mut().zip(&mut self.tracks) {
-            if stop.load(Ordering::Acquire) {
-                return Ok(());
-            }
-            session.check(stream)?;
-            stream.drain(stop, |packet| track.push(packet, self.origin, elapsed))?;
-            if !stop.load(Ordering::Acquire) {
-                session.check(stream)?;
-            }
+        for input in &mut self.inputs {
+            input.collect(None);
         }
         Ok(())
+    }
+
+    fn stop_inputs(&self) {
+        self.stop.store(true, Ordering::Release);
+        for input in &self.inputs {
+            input.wake();
+        }
     }
 
     /// Produce PCM up to the number of submitted video samples, less a
@@ -216,10 +191,12 @@ impl Mixer {
     /// No more reads from either endpoint. Complete filter look-ahead using
     /// zero extension, then output exactly the tail belonging to the video.
     pub fn finish(mut self, through: u64) -> Result<Vec<u8>, String> {
-        self.streams.clear();
-        drop(self.session.take());
-        for track in &mut self.tracks {
-            track.finish();
+        self.stop_inputs();
+        // Give an already running GetBuffer/ReleaseBuffer pair a chance to
+        // deliver its last packet. Both inputs share a single short deadline.
+        let deadline = Instant::now() + Duration::from_millis(20);
+        for input in &mut self.inputs {
+            input.finish(deadline);
         }
         self.mix(through)
     }
@@ -244,16 +221,23 @@ impl Mixer {
                 "Could not allocate memory for audio."
             )
         })?;
-        for track in &mut self.tracks {
-            track.flush_if_idle(end);
+        for input in &mut self.inputs {
+            input.collect(Some(end));
         }
         for time in self.cursor..end {
-            let mut samples = self.tracks.iter_mut().map(|track| track.audio.take(time));
+            let mut samples = self.inputs.iter_mut().map(|input| input.audio.take(time));
             let primary = samples.next().unwrap_or([0.0; 2]);
             self.limiter.write(primary, samples.next(), &mut out);
         }
         self.cursor = end;
         Ok(out)
+    }
+}
+
+impl Drop for Mixer {
+    fn drop(&mut self) {
+        // Also cancel any threads launched before a later startup failure.
+        self.stop_inputs();
     }
 }
 
@@ -298,6 +282,18 @@ impl Timeline {
         }
         self.frames.push_back(sample);
         self.end += 1;
+    }
+
+    fn transfer(&mut self, output: &mut Self) {
+        if self.frames.is_empty() {
+            return;
+        }
+        // Keep the worker's absolute output position for further packets,
+        // even though the samples now belong to the video thread.
+        output.seek(self.end - self.frames.len() as i64);
+        for sample in self.frames.drain(..) {
+            output.put(sample);
+        }
     }
 
     fn take(&mut self, time: i64) -> Stereo {
@@ -346,8 +342,7 @@ impl Track {
         let rate = self.resampler.rate();
         let scale = RATE as f64 / rate;
         let expected = self.audio.end as f64 + self.resampler.pending();
-        // The first endpoint can already be sending packets while the
-        // second is starting. Discard its pre-roll, even at sub-packet granularity.
+        // Discard any driver pre-roll, even at sub-packet granularity.
         if let Some(t) = packet
             .qpc
             .filter(|&t| t != 0 && t < origin && origin - t < 50_000_000)
