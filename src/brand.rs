@@ -7,8 +7,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROJECT: &str = "https://github.com/nisaev/snimzo";
 pub const DEVELOPER: &str = "https://github.com/nisaev";
 #[cfg(windows)]
-pub const ENCODER_NOTICES: &str =
-    "https://github.com/nisaev/snimzo/blob/v0.3.1/THIRD_PARTY_NOTICES.md#ffmpeg";
+pub const ENCODER_NOTICES: &str = concat!(
+    "https://github.com/nisaev/snimzo/blob/v",
+    env!("CARGO_PKG_VERSION"),
+    "/THIRD_PARTY_NOTICES.md#ffmpeg"
+);
 
 pub fn logo(size: f32) -> Div {
     static ICON: OnceLock<Arc<Image>> = OnceLock::new();

@@ -31,13 +31,6 @@ fn no_buffer() -> &'static str {
     )
 }
 
-fn no_cursor() -> &'static str {
-    tr!(
-        "Не удалось получить изображение указателя мыши.",
-        "Could not capture the mouse pointer."
-    )
-}
-
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentThreadId() -> u32;
@@ -303,7 +296,7 @@ impl Surface {
         Ok(())
     }
 
-    fn draw(&mut self, source: isize, cursor: Option<&mut Cursor>) -> Result<(), String> {
+    fn capture(&mut self, source: isize) -> Result<(), String> {
         const SRCCOPY: u32 = 0x00cc_0020;
         const CAPTUREBLT: u32 = 0x4000_0000;
         const NOMIRRORBITMAP: u32 = 0x8000_0000;
@@ -329,7 +322,8 @@ impl Surface {
             )
             .into());
         }
-        let overlay = cursor.map_or(Ok(()), |c| c.draw(self.dc, r));
+        // Commit the required pixels separately. GdiFlush reports failures
+        // for the whole batch, so optional cursor work must come later.
         if unsafe { GdiFlush() } == 0 {
             return Err(tr!(
                 "Windows не удалось завершить захват видеокадра.",
@@ -337,11 +331,11 @@ impl Surface {
             )
             .into());
         }
-        overlay
+        Ok(())
     }
 
     fn bytes(&self) -> &[u8] {
-        // Initialized at construction and synchronized in draw. Rust's
+        // Initialized at construction and synchronized before reading. Rust's
         // borrow prevents either a new transfer or destruction while read.
         unsafe { slice::from_raw_parts(self.bits.cast::<u8>(), self.len) }
     }
@@ -399,7 +393,10 @@ impl Frames {
     /// The fourth byte is reserved and must be ignored by the encoder.
     pub fn next(&mut self) -> Result<&[u8], String> {
         self.verify()?;
-        self.surface.draw(self.source.0, self.cursor.as_mut())?;
+        self.surface.capture(self.source.0)?;
+        if let Some(cursor) = &mut self.cursor {
+            cursor.draw(&mut self.surface, CursorInfo::current());
+        }
         // Discard the frame if the desktop changed during the transfer.
         self.verify()?;
         Ok(self.surface.bytes())
@@ -414,6 +411,16 @@ struct CursorInfo {
     handle: isize,
     x: i32,
     y: i32,
+}
+
+impl CursorInfo {
+    fn current() -> Option<Self> {
+        let mut info = Self {
+            size: size_of::<Self>() as u32,
+            ..Self::default()
+        };
+        (unsafe { GetCursorInfo(&mut info) } != 0).then_some(info)
+    }
 }
 
 #[repr(C)]
@@ -517,58 +524,61 @@ struct Cursor {
 }
 
 impl Cursor {
-    fn draw(&mut self, dc: isize, area: Rect) -> Result<(), String> {
-        const CURSOR_SHOWING: u32 = 1;
-        const CURSOR_SUPPRESSED: u32 = 2;
+    // A VM can take ownership of the pointer or replace its handle between
+    // calls. A missed overlay must never interrupt the video or audio stream.
+    fn draw(&mut self, surface: &mut Surface, info: Option<CursorInfo>) {
         const DI_NORMAL: u32 = 3;
         const DI_NOMIRROR: u32 = 16;
-        // The application underneath the pointer can destroy or replace
-        // its cursor between the query and drawing. Re-query once on a race.
-        for _ in 0..2 {
-            let mut info = CursorInfo {
-                size: size_of::<CursorInfo>() as u32,
-                ..Default::default()
-            };
-            if unsafe { GetCursorInfo(&mut info) } == 0 {
-                return Err(no_cursor().into());
-            }
-            if info.flags & (CURSOR_SHOWING | CURSOR_SUPPRESSED) != CURSOR_SHOWING
-                || info.handle == 0
-            {
-                self.shape = None;
-                return Ok(());
-            }
-            if self.shape.map(|s| s.handle) != Some(info.handle) {
-                self.shape = Shape::read(info.handle);
-            }
-            let Some(shape) = self.shape else { continue };
-            let Some((x, y)) = shape.position(info.x, info.y, area) else {
-                return Ok(());
-            };
-            let ok = unsafe {
-                DrawIconEx(
-                    dc,
-                    x,
-                    y,
-                    info.handle,
-                    shape.width,
-                    shape.height,
-                    0,
-                    0,
-                    DI_NORMAL | DI_NOMIRROR,
-                )
-            };
-            if ok != 0 {
-                return Ok(());
-            }
+        self.overlay(surface.area, info, Shape::read, |shape, x, y| unsafe {
+            DrawIconEx(
+                surface.dc,
+                x,
+                y,
+                shape.handle,
+                shape.width,
+                shape.height,
+                0,
+                0,
+                DI_NORMAL | DI_NOMIRROR,
+            ) != 0
+        });
+        // Drain even a failed draw before the encoder reads the DIB or the
+        // next frame starts. Only the cursor used GDI since capture().
+        if unsafe { GdiFlush() } == 0 {
             self.shape = None;
         }
-        Err(no_cursor().into())
+    }
+
+    fn overlay(
+        &mut self,
+        area: Rect,
+        info: Option<CursorInfo>,
+        read: impl FnOnce(isize) -> Option<Shape>,
+        paint: impl FnOnce(Shape, i32, i32) -> bool,
+    ) {
+        const CURSOR_SHOWING: u32 = 1;
+        const CURSOR_SUPPRESSED: u32 = 2;
+        let Some(info) = info.filter(|i| {
+            i.handle != 0 && i.flags & (CURSOR_SHOWING | CURSOR_SUPPRESSED) == CURSOR_SHOWING
+        }) else {
+            self.shape = None;
+            return;
+        };
+        if self.shape.map(|s| s.handle) != Some(info.handle) {
+            self.shape = read(info.handle);
+        }
+        let Some(shape) = self.shape else { return };
+        let Some((x, y)) = shape.position(info.x, info.y, area) else {
+            return;
+        };
+        if !paint(shape, x, y) {
+            self.shape = None;
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn display(handle: isize, x: i32, y: i32, w: u32, h: u32) -> Display {
@@ -637,6 +647,87 @@ mod tests {
         }
     }
 
+    fn pointer(handle: isize, flags: u32) -> CursorInfo {
+        CursorInfo {
+            flags,
+            handle,
+            x: 8,
+            y: 9,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn missing_hidden_suppressed_or_null_pointer_forgets_the_cached_shape() {
+        let area = region(0, 0, 64, 64).unwrap();
+        let mut cursor = Cursor::default();
+        for unavailable in [
+            None,
+            Some(pointer(3, 0)),
+            Some(pointer(3, 3)),
+            Some(pointer(0, 1)),
+        ] {
+            cursor.shape = Some(Shape {
+                handle: 3,
+                width: 16,
+                height: 16,
+                hot_x: 0,
+                hot_y: 0,
+            });
+            cursor.overlay(
+                area,
+                unavailable,
+                |_| panic!("unexpected lookup"),
+                |_, _, _| panic!("stale pointer"),
+            );
+            assert!(cursor.shape.is_none());
+        }
+    }
+
+    #[test]
+    fn cursor_read_and_draw_failures_retry_with_fresh_geometry_next_frame() {
+        let area = region(0, 0, 64, 64).unwrap();
+        let mut cursor = Cursor::default();
+        let visible = || Some(pointer(7, 1));
+        let shape = |hot_x| Shape {
+            handle: 7,
+            width: 16,
+            height: 16,
+            hot_x,
+            hot_y: 2,
+        };
+        let mut painted = Vec::new();
+        for _ in 0..300 {
+            cursor.overlay(area, visible(), |_| None, |_, _, _| panic!("missing image"));
+        }
+        cursor.overlay(
+            area,
+            visible(),
+            |_| Some(shape(1)),
+            |_, x, y| {
+                painted.push((x, y));
+                true
+            },
+        );
+        cursor.overlay(
+            area,
+            visible(),
+            |_| panic!("expected cache hit"),
+            |_, _, _| false,
+        );
+        assert!(cursor.shape.is_none());
+        cursor.overlay(
+            area,
+            visible(),
+            |_| Some(shape(4)),
+            |_, x, y| {
+                painted.push((x, y));
+                true
+            },
+        );
+        assert_eq!(painted, [(7, 7), (4, 7)]);
+    }
+
     // Both source and destination below are synthetic memory DCs. These
     // tests do not acquire a screen DC, inspect displays or query a cursor.
     fn pattern(surface: &mut Surface, seed: u8) {
@@ -648,13 +739,61 @@ mod tests {
     }
 
     #[test]
+    fn video_pixels_keep_changing_through_pointer_loss_and_recovery() {
+        cursor_sequence(|_| {});
+    }
+
+    pub(crate) fn cursor_sequence(mut consume: impl FnMut(&[u8])) {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn CreateCursor(
+                instance: isize,
+                x: i32,
+                y: i32,
+                w: i32,
+                h: i32,
+                and: *const u8,
+                xor: *const u8,
+            ) -> isize;
+            fn DestroyCursor(handle: isize) -> i32;
+        }
+        struct TestCursor(isize);
+        impl Drop for TestCursor {
+            fn drop(&mut self) {
+                unsafe { DestroyCursor(self.0) };
+            }
+        }
+        // A private white square, never installed as the system pointer.
+        let icon = TestCursor(unsafe {
+            CreateCursor(0, 0, 0, 32, 32, [0u8; 128].as_ptr(), [255u8; 128].as_ptr())
+        });
+        assert_ne!(icon.0, 0);
+        let mut cursor = Cursor::default();
+        let area = region(0, 0, 64, 64).unwrap();
+        let mut source = Surface::new(0, area).unwrap();
+        let mut target = Surface::new(source.dc, area).unwrap();
+        for seed in 0..=200 {
+            let visible = matches!(seed, 1 | 199 | 200);
+            pattern(&mut source, seed);
+            target.capture(source.dc).unwrap();
+            cursor.draw(&mut target, visible.then(|| pointer(icon.0, 1)));
+            let pixels = target.bytes();
+            assert_eq!(pixels[2], seed);
+            let p = (9 * 64 + 8) * 4;
+            let expected = if visible { [255; 3] } else { [8, 9, seed] };
+            assert_eq!(&pixels[p..p + 3], &expected, "frame {seed}");
+            consume(pixels);
+        }
+    }
+
+    #[test]
     fn synthetic_frames_are_top_down_cropped_and_reuse_the_same_buffer() {
         let mut source = Surface::new(0, region(0, 0, 9, 6).unwrap()).unwrap();
         let mut target = Surface::new(source.dc, region(3, 1, 5, 3).unwrap()).unwrap();
         let address = target.bytes().as_ptr();
         for seed in [42, 196, 128] {
             pattern(&mut source, seed);
-            target.draw(source.dc, None).unwrap();
+            target.capture(source.dc).unwrap();
             let frame = target.bytes();
             assert_eq!(frame.as_ptr(), address);
             assert_eq!(frame.len(), 5 * 3 * 4);
@@ -673,7 +812,7 @@ mod tests {
         target.set_clip(&clips(area, &monitors).unwrap()).unwrap();
         for seed in [7, 180] {
             pattern(&mut source, seed);
-            target.draw(source.dc, None).unwrap();
+            target.capture(source.dc).unwrap();
             for (i, p) in target.bytes().chunks_exact(4).enumerate() {
                 let expected = if i % 4 >= 2 && i / 4 < 2 { 0 } else { seed };
                 assert_eq!(p[2], expected);

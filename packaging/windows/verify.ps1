@@ -64,7 +64,11 @@ try {
     Copy-Item -LiteralPath (Join-Path $Extracted 'bin\ffmpeg.exe') -Destination $Temp
     Copy-Item -LiteralPath (Join-Path $Encoder 'ffprobe.exe') -Destination $Temp
     # The Rust code rechecks both tool identities before starting a process.
-    foreach ($Test in 'packaged_encoders_preserve_codec_and_native_dimensions','av1_variable_timestamps_and_aac_survive_quarter_scale') {
+    foreach ($Test in @(
+        'packaged_encoders_preserve_codec_and_native_dimensions',
+        'av1_variable_timestamps_and_aac_survive_quarter_scale',
+        'cursor_loss_keeps_every_av1_frame_and_aac_in_one_recording'
+    )) {
         $Log = & $TestPath "video::encoder::tests::$Test" --ignored --exact --nocapture --test-threads=1
         $Log
         if (!($Log -match 'test result: ok\. 1 passed')) { throw "Did not run $Test" }

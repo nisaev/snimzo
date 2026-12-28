@@ -592,6 +592,54 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires pinned FFmpeg and ffprobe, only synthetic GDI frames and silent PCM"]
+    fn cursor_loss_keeps_every_av1_frame_and_aac_in_one_recording() {
+        let verifier = Program::probe();
+        let id = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("snimzo-cursor-{}-{id}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let area = Rect {
+            left: 0,
+            top: 0,
+            right: 64,
+            bottom: 64,
+        };
+        let settings = Settings {
+            hardware: false,
+            cursor: true,
+            codec: Codec::Av1,
+            fps: 25,
+            system: true,
+            ..Default::default()
+        };
+        let mut encoder = Encoder::open(settings, area, &dir).unwrap();
+        let mut input =
+            stream::Stream::new(encoder.take_input().unwrap(), 64, 64, 25, true).unwrap();
+        let silence = [0u8; 1920 * 4];
+        crate::windows::frames::tests::cursor_sequence(|pixels| {
+            input.video(pixels).unwrap();
+            input.audio(&silence).unwrap();
+        });
+        drop(input);
+        let path = encoder.finish().unwrap();
+        let video = packet_times(&verifier, &path, "v:0");
+        let audio = packet_times(&verifier, &path, "a:0");
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert_eq!(video.len(), 201);
+        for (i, time) in video.iter().enumerate() {
+            assert!((time - i as f64 / 25.).abs() < 0.001, "frame {i} at {time}");
+        }
+        assert!(audio.first().is_some_and(|&t| t <= 0.0));
+        assert!(audio.last().is_some_and(|&t| t >= 8.0));
+        assert!(audio.windows(2).all(|p| p[1] - p[0] < 0.025));
+        eprintln!("Verified 201 consecutive AV1 frames and continuous AAC across cursor loss and recovery");
+    }
+
+    #[test]
     #[ignore = "requires pinned FFmpeg and ffprobe, only synthetic frames and test pulses"]
     fn av1_variable_timestamps_and_aac_survive_quarter_scale() {
         let verifier = Program::probe();
